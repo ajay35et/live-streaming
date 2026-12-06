@@ -13,3 +13,10 @@
 -keep class fi.iki.elonen.** { *; }
 -dontwarn fi.iki.elonen.**
 -keep class com.google.zxing.** { *; }
+
+# Keep annotations and readable line numbers for CrashReportManager
+-keepattributes SourceFile,LineNumberTable
+-keep @androidx.annotation.Keep class * { *; }
+-keepclassmembers class * {
+    @androidx.annotation.Keep *;
+}
