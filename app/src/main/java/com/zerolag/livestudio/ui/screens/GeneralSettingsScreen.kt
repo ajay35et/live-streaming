@@ -1590,9 +1590,10 @@ fun AboutSettingsCard(
                     fontSize = 16.sp
                 )
                 Text(
-                    text = "Version ${BuildConfig.VERSION_NAME}",
+                    text = "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                     color = colors.textMuted,
-                    fontSize = 12.sp
+                    fontSize = 12.sp,
+                    modifier = Modifier.testTag("settings_current_version_text")
                 )
             }
         }

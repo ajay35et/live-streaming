@@ -20,3 +20,6 @@
 -keepclassmembers class * {
     @androidx.annotation.Keep *;
 }
+
+# WorkManager Workers
+-keep class com.zerolag.livestudio.update.AppUpdateCheckWorker { *; }

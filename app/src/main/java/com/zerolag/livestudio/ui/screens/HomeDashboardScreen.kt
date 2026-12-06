@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RssFeed
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.*
@@ -53,6 +54,8 @@ fun HomeDashboardScreen(
     selectedProfile: StreamProfileEntity?,
     activeCanvasMode: CanvasMode = CanvasMode.LANDSCAPE,
     isLoading: Boolean = false,
+    hasAvailableUpdate: Boolean = false,
+    onUpdateBannerClick: () -> Unit = {},
     onNavigate: (String) -> Unit,
     onStartLiveClick: () -> Unit,
     onStopLiveClick: () -> Unit
@@ -108,7 +111,37 @@ fun HomeDashboardScreen(
             )
         },
         bottomBar = {
-            BottomNavBar(currentRoute = "home", onNavigate = onNavigate)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (hasAvailableUpdate && !isLoading) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .background(colors.liveRed)
+                            .clickable(onClick = onUpdateBannerClick)
+                            .windowInsetsPadding(kuSafeScreenInsets().only(WindowInsetsSides.Horizontal))
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                            .testTag("home_update_available_bar"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = "New update available",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "New update available",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                BottomNavBar(currentRoute = "home", onNavigate = onNavigate)
+            }
         },
         containerColor = colors.background,
         contentWindowInsets = kuSafeScreenInsets(),

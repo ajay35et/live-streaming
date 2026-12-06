@@ -11,9 +11,19 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -21,11 +31,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.zerolag.livestudio.data.models.CameraShape
@@ -39,6 +55,9 @@ import com.zerolag.livestudio.streaming.service.LiveStreamService
 import com.zerolag.livestudio.ui.screens.*
 import com.zerolag.livestudio.ui.viewmodel.StreamViewModel
 import com.zerolag.livestudio.ui.viewmodel.StudioViewModel
+import com.zerolag.livestudio.update.AppUpdateDownloadState
+import com.zerolag.livestudio.update.AppUpdateManager
+import com.zerolag.livestudio.update.InstallLaunchOutcome
 import com.zerolag.livestudio.util.LiveSessionSnapshot
 import com.zerolag.livestudio.util.LiveSessionTracker
 import com.zerolag.livestudio.util.getMissingStartupRuntimePermissions
@@ -54,11 +73,32 @@ fun AppNavigation(
     streamViewModel: StreamViewModel = viewModel(),
     reacquireScreenCaptureTrigger: Int = 0,
     resumeCrashedStreamTrigger: Int = 0,
+    openHomeForUpdateTrigger: Int = 0,
     onRequestScreenCapture: (onConsentGranted: () -> Unit, onConsentDenied: () -> Unit) -> Unit = { _, _ -> }
 ) {
     val navController = rememberNavController()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val studioPrefs = remember(context) { StudioPreferences(context) }
+    val updateManager = remember(context) { AppUpdateManager.getInstance(context) }
+
+    val availableUpdate by updateManager.availableUpdate.collectAsStateWithLifecycle()
+    val updateDownloadState by updateManager.downloadState.collectAsStateWithLifecycle()
+    val isUpdatePopupVisible by updateManager.isPopupVisible.collectAsStateWithLifecycle()
+    val pendingInstallAfterPermission by updateManager.pendingInstallAfterPermission.collectAsStateWithLifecycle()
+    val pendingInstallAfterLive by updateManager.pendingInstallAfterLive.collectAsStateWithLifecycle()
+
+    val globalStreamState by streamViewModel.streamState.collectAsStateWithLifecycle()
+    val isStreamActive = globalStreamState == StreamState.PREPARING ||
+        globalStreamState == StreamState.CONNECTING ||
+        globalStreamState == StreamState.LIVE ||
+        globalStreamState == StreamState.PAUSED ||
+        globalStreamState == StreamState.RECONNECTING ||
+        globalStreamState == StreamState.STALLED ||
+        globalStreamState == StreamState.ENDING
+    val latestIsStreamActive by rememberUpdatedState(isStreamActive)
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
 
     var showOverlayPermissionDialog by remember { mutableStateOf(false) }
     var pendingGoLiveNavigateToPreview by remember { mutableStateOf(false) }
@@ -68,6 +108,97 @@ fun AppNavigation(
         mutableStateOf<LiveSessionSnapshot?>(null)
     }
     var crashDialogDismissedForSession by remember { mutableStateOf(false) }
+
+    val unknownAppSourcesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (updateManager.pendingInstallAfterPermission.value) {
+            if (!latestIsStreamActive && updateManager.canInstallPackages(context)) {
+                updateManager.launchInstallIfAllowed(context, isStreamActive = false)
+            } else if (!updateManager.canInstallPackages(context)) {
+                updateManager.clearPendingInstallAfterPermission()
+                Toast.makeText(
+                    context,
+                    "Allow 'Install unknown apps' to install the update.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    fun triggerInstallOrPermission() {
+        val outcome = updateManager.launchInstallIfAllowed(
+            context = context,
+            isStreamActive = latestIsStreamActive
+        )
+        when (outcome) {
+            InstallLaunchOutcome.NEEDS_UNKNOWN_APP_PERMISSION -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    try {
+                        unknownAppSourcesLauncher.launch(
+                            Intent(
+                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:${context.packageName}")
+                            )
+                        )
+                    } catch (_: Exception) {
+                        try {
+                            unknownAppSourcesLauncher.launch(
+                                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
+                            )
+                        } catch (_: Exception) {
+                            updateManager.clearPendingInstallAfterPermission()
+                            Toast.makeText(
+                                context,
+                                "Unable to open Install unknown apps settings",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                }
+            }
+            InstallLaunchOutcome.FAILED -> {
+                Toast.makeText(context, "Unable to start update installer", Toast.LENGTH_SHORT).show()
+            }
+            else -> Unit
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME &&
+                updateManager.pendingInstallAfterPermission.value &&
+                !latestIsStreamActive &&
+                updateManager.canInstallPackages(context)
+            ) {
+                updateManager.launchInstallIfAllowed(context, isStreamActive = false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(isStreamActive) {
+        updateManager.onStreamActiveChanged(isStreamActive)
+    }
+
+    LaunchedEffect(currentRoute, isStreamActive, pendingInstallAfterLive) {
+        if (currentRoute == "home" && !isStreamActive && pendingInstallAfterLive) {
+            triggerInstallOrPermission()
+        }
+    }
+
+    LaunchedEffect(openHomeForUpdateTrigger) {
+        if (openHomeForUpdateTrigger > 0) {
+            if (navController.currentDestination?.route != "home") {
+                navController.navigate("home") {
+                    popUpTo(navController.graph.startDestinationId) { inclusive = false }
+                    launchSingleTop = true
+                }
+            }
+            updateManager.openPopup(isStreamActive = latestIsStreamActive)
+        }
+    }
 
     LaunchedEffect(Unit, resumeCrashedStreamTrigger) {
         val engine = RtmpStreamEngine.getInstance(context)
@@ -304,6 +435,122 @@ fun AppNavigation(
         )
     }
 
+    val activeUpdate = availableUpdate
+    if (currentRoute == "home" && !isStreamActive && isUpdatePopupVisible && activeUpdate != null) {
+        val isDownloading = updateDownloadState is AppUpdateDownloadState.Downloading
+        AlertDialog(
+            onDismissRequest = {
+                if (!isDownloading) {
+                    updateManager.dismissForLater()
+                }
+            },
+            modifier = Modifier
+                .safeDrawingPadding()
+                .testTag("app_update_dialog"),
+            title = {
+                Text(
+                    text = "Update available",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Version ${activeUpdate.versionName} (Build ${activeUpdate.versionCode})",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp
+                    )
+                    Text(
+                        text = "What's new",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        text = activeUpdate.whatsNew,
+                        fontSize = 13.sp
+                    )
+
+                    when (val dlState = updateDownloadState) {
+                        is AppUpdateDownloadState.Downloading -> {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            if (dlState.progress != null) {
+                                LinearProgressIndicator(
+                                    progress = { dlState.progress },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("app_update_progress_bar")
+                                )
+                                Text(
+                                    text = "Downloading update... ${(dlState.progress * 100).toInt()}%",
+                                    fontSize = 12.sp
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("app_update_progress_bar")
+                                )
+                                Text(
+                                    text = "Downloading update...",
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                        is AppUpdateDownloadState.Error -> {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = dlState.message,
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                modifier = Modifier.testTag("app_update_error_text")
+                            )
+                        }
+                        else -> Unit
+                    }
+
+                    if (pendingInstallAfterPermission) {
+                        Text(
+                            text = "Allow 'Install unknown apps' in Settings to continue installation.",
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (updateDownloadState is AppUpdateDownloadState.VerifiedReady) {
+                            triggerInstallOrPermission()
+                        } else {
+                            updateManager.startDownloadAndVerify {
+                                triggerInstallOrPermission()
+                            }
+                        }
+                    },
+                    enabled = !isDownloading,
+                    modifier = Modifier.testTag("update_now_button")
+                ) {
+                    Text("Update now", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { updateManager.dismissForLater() },
+                    modifier = Modifier.testTag("update_later_button")
+                ) {
+                    Text("Later")
+                }
+            }
+        )
+    }
+
     NavHost(
         navController = navController,
         startDestination = "splash",
@@ -347,6 +594,17 @@ fun AppNavigation(
                 selectedProfile = selectedProfile,
                 activeCanvasMode = activeCanvasMode,
                 isLoading = isHomeLoading,
+                hasAvailableUpdate = availableUpdate != null,
+                onUpdateBannerClick = {
+                    if (latestIsStreamActive) {
+                        Toast.makeText(
+                            context,
+                            "Update prompt will open after the live stream ends.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    updateManager.openPopup(isStreamActive = latestIsStreamActive)
+                },
                 onNavigate = { route -> navController.navigate(route) },
                 onStartLiveClick = { beginGoLiveFlow(navigateToPreview = true) },
                 onStopLiveClick = { streamViewModel.stopStream() }

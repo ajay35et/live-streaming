@@ -54,6 +54,11 @@ class MainActivity : ComponentActivity() {
         com.zerolag.livestudio.streaming.service.RemoteControlServer.onAppForegroundChanged(this, true)
     }
 
+    override fun onResume() {
+        super.onResume()
+        com.zerolag.livestudio.update.UpdateManager.getInstance(this).continuePendingInstall(this)
+    }
+
     override fun onStop() {
         super.onStop()
         RtmpStreamEngine.getInstance(this).onAppForegroundChanged(false)

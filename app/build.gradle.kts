@@ -110,6 +110,7 @@ dependencies {
   implementation(libs.nanohttpd)
   implementation(libs.zxing.core)
   implementation(libs.androidx.profileinstaller)
+  implementation(libs.androidx.work.runtime.ktx)
 
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
