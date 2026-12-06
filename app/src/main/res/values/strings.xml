@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">KU LIVE</string>
+    <string name="dual_mic_service_description">Allows KU LIVE and games to share microphone access without reading screen content.</string>
+</resources>

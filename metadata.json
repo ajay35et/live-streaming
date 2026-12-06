@@ -1,0 +1,6 @@
+{
+  "name": "KU LIVE",
+  "description": "Mobile live streaming studio with multi-scene composition, RTMP broadcast output, dual mic audio mixer, browser layers, and remote control.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

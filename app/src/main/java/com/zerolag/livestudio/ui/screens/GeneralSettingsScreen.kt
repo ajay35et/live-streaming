@@ -1,0 +1,1682 @@
+package com.zerolag.livestudio.ui.screens
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.ScreenLockPortrait
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WifiFind
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
+import com.example.R
+import com.example.ui.theme.KuTheme
+import com.example.ui.theme.KuThemeMode
+import com.zerolag.livestudio.data.models.CanvasMode
+import com.zerolag.livestudio.data.models.ScreenScaleMode
+import com.zerolag.livestudio.data.models.StreamState
+import com.zerolag.livestudio.data.preferences.StudioPreferences
+import com.zerolag.livestudio.streaming.engine.RtmpStreamEngine
+import com.zerolag.livestudio.streaming.service.FloatingControlManager
+import com.zerolag.livestudio.streaming.service.LiveStreamService
+import com.zerolag.livestudio.ui.components.BackupExportCard
+import com.zerolag.livestudio.ui.components.BottomNavBar
+import com.zerolag.livestudio.ui.components.DualMicCard
+import com.zerolag.livestudio.ui.components.GeneralSettingsSkeleton
+import com.zerolag.livestudio.ui.components.KuBrandMark
+import com.zerolag.livestudio.ui.components.KuSectionLabel
+import com.zerolag.livestudio.ui.components.PauseScreenCard
+import com.zerolag.livestudio.ui.components.RemoteLiveViewCard
+import com.zerolag.livestudio.ui.components.SupportReportCard
+import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
+import com.zerolag.livestudio.ui.components.kuTopBarInsets
+import com.zerolag.livestudio.util.OemBackgroundSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val MAX_RECONNECT_OPTIONS = listOf(
+    5 to "5 min",
+    15 to "15 min",
+    30 to "30 min",
+    0 to "Unlimited"
+)
+
+private val VIDEO_BITRATE_MODE_OPTIONS = listOf(
+    StudioPreferences.VIDEO_BITRATE_MODE_CBR to "CBR (recommended)",
+    StudioPreferences.VIDEO_BITRATE_MODE_VBR to "VBR"
+)
+
+private fun canDrawOverlaysCompat(context: Context): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+
+private fun isIgnoringBatteryOptimizationsCompat(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+    return try {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+    } catch (_: Exception) {
+        false
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GeneralSettingsScreen(
+    currentScaleMode: ScreenScaleMode = ScreenScaleMode.FIT,
+    onSelectScaleMode: (ScreenScaleMode) -> Unit = {},
+    activeCanvasMode: CanvasMode? = null,
+    onSelectCanvasMode: ((CanvasMode) -> Unit)? = null,
+    isCanvasModeLocked: Boolean? = null,
+    savedRtmpUrl: String = "",
+    savedStreamKey: String = "",
+    isLoading: Boolean? = null,
+    onNavigate: (String) -> Unit
+) {
+    val colors = KuTheme.colors
+    val context = LocalContext.current
+    val prefsReady by produceState(initialValue = false, context) {
+        withContext(Dispatchers.IO) {
+            val prefs = StudioPreferences(context)
+            prefs.isFloatingControlsEnabledSync()
+            prefs.isDualMicEnabledSync()
+        }
+        value = true
+    }
+    val showSkeleton = isLoading ?: !prefsReady
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Settings", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
+                windowInsets = kuTopBarInsets()
+            )
+        },
+        bottomBar = {
+            BottomNavBar(currentRoute = "settings", onNavigate = onNavigate)
+        },
+        containerColor = colors.background,
+        contentWindowInsets = kuSafeScreenInsets(),
+        modifier = Modifier.testTag("general_settings_screen")
+    ) { paddingValues ->
+        if (showSkeleton) {
+            GeneralSettingsSkeleton(paddingValues = paddingValues)
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues)
+                    .testTag("general_settings_list"),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // RTMP Section
+                item(key = "sec_rtmp") {
+                    KuSectionLabel(title = "RTMP")
+                }
+
+                item(key = "rtmp_summary") {
+                    RtmpSummaryCard(
+                        savedRtmpUrl = savedRtmpUrl,
+                        savedStreamKey = savedStreamKey,
+                        onOpenRtmp = { onNavigate("rtmp_config?destination=CUSTOM_RTMP") }
+                    )
+                }
+
+                // Video Section
+                item(key = "sec_video") {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    KuSectionLabel(title = "VIDEO")
+                }
+
+                item(key = "studio_mode") {
+                    StudioModeSettingsCard(
+                        externalMode = activeCanvasMode,
+                        onExternalSelectMode = onSelectCanvasMode,
+                        externalLocked = isCanvasModeLocked
+                    )
+                }
+
+                item(key = "quality") {
+                    SettingRowCard(
+                        title = "Video Quality",
+                        subtitle = "Set resolution, FPS, and target video bitrate",
+                        icon = Icons.Rounded.HighQuality,
+                        onClick = { onNavigate("quality") }
+                    )
+                }
+
+                item(key = "bitrate_mode") {
+                    VideoBitrateModeCard()
+                }
+
+                item(key = "scale_mode") {
+                    ScaleModeSettingsCard(
+                        currentScaleMode = currentScaleMode,
+                        activeCanvasMode = activeCanvasMode,
+                        onSelectScaleMode = onSelectScaleMode
+                    )
+                }
+
+                item(key = "safe_video_mode") {
+                    SafeVideoModeSettingItem()
+                }
+
+                item(key = "freeze_screen_in_studio") {
+                    FreezeScreenSettingItem()
+                }
+
+                // Audio Section
+                item(key = "sec_audio") {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    KuSectionLabel(title = "AUDIO")
+                }
+
+                item(key = "audio_mixer_row") {
+                    SettingRowCard(
+                        title = "Audio Mixer",
+                        subtitle = "Adjust microphone and game sound volumes",
+                        icon = Icons.Rounded.GraphicEq,
+                        onClick = { onNavigate("audio") }
+                    )
+                }
+
+                item(key = "dual_mic") {
+                    DualMicCard()
+                }
+
+                // Advanced Section
+                item(key = "sec_advanced") {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    KuSectionLabel(title = "ADVANCED")
+                }
+
+                item(key = "permissions") {
+                    SettingRowCard(
+                        title = "Permissions",
+                        subtitle = "Manage camera, mic, and screen permissions",
+                        icon = Icons.Rounded.Security,
+                        onClick = { onNavigate("permissions") }
+                    )
+                }
+
+                item(key = "floating_controls") {
+                    FloatingControlsSettingItem()
+                }
+
+                item(key = "hide_icon") {
+                    HideIconSettingItem()
+                }
+
+                item(key = "pause_screen") {
+                    PauseScreenCard()
+                }
+
+                item(key = "auto_reconnect") {
+                    AutoReconnectSettingItem()
+                }
+
+                item(key = "max_reconnect_time") {
+                    MaxReconnectTimeCard()
+                }
+
+                item(key = "keep_screen_on") {
+                    KeepScreenOnSettingItem()
+                }
+
+                item(key = "resume_after_crash") {
+                    ResumeAfterCrashSettingItem()
+                }
+
+                item(key = "battery_optimization") {
+                    BatteryOptimizationCard()
+                }
+
+                item(key = "keep_dual_mic_alive") {
+                    KeepDualMicAliveRow()
+                }
+
+                item(key = "battery_opt_guide") {
+                    BatteryOptimizationGuideCard()
+                }
+
+                if (BuildConfig.DEBUG) {
+                    item(key = "debug_stress_mode") {
+                        DebugStressModeSettingItem()
+                    }
+                }
+
+                item(key = "show_overlay_dev") {
+                    ShowOverlayDeveloperItem()
+                }
+
+                // Support / Report Section
+                item(key = "sec_support_report") {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    KuSectionLabel(title = "SUPPORT / REPORT")
+                }
+
+                item(key = "support_report") {
+                    SupportReportCard()
+                }
+
+                // Backup Section
+                item(key = "sec_backup") {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    KuSectionLabel(title = "BACKUP")
+                }
+
+                item(key = "backup_export") {
+                    BackupExportCard()
+                }
+
+                // Remote Section
+                item(key = "sec_remote") {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    KuSectionLabel(title = "REMOTE")
+                }
+
+                item(key = "remote_live_view") {
+                    RemoteLiveViewCard()
+                }
+
+                // App Section
+                item(key = "sec_app") {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    KuSectionLabel(title = "APP")
+                }
+
+                item(key = "appearance_theme") {
+                    AppearanceSettingsCard()
+                }
+
+                item(key = "about_footer") {
+                    AboutSettingsCard()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RtmpSummaryCard(
+    savedRtmpUrl: String,
+    savedStreamKey: String,
+    onOpenRtmp: () -> Unit
+) {
+    val colors = KuTheme.colors
+    val context = LocalContext.current
+    val hasUrl = savedRtmpUrl.isNotBlank()
+    val hasKey = savedStreamKey.isNotBlank()
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .clickable(onClick = onOpenRtmp)
+            .testTag("settings_rtmp_card"),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Dns,
+                    contentDescription = "RTMP Destination",
+                    tint = colors.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "RTMP Destination",
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    Text(
+                        text = if (hasUrl) savedRtmpUrl else "Set custom RTMP server and stream key",
+                        color = colors.textMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (hasUrl && hasKey) colors.success.copy(alpha = 0.16f)
+                            else colors.warningOrange.copy(alpha = 0.16f)
+                        )
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = if (hasUrl && hasKey) "Ready" else "Setup",
+                        color = if (hasUrl && hasKey) colors.success else colors.warningOrange,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.textMuted)
+            }
+
+            if (hasKey) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Stream Key: ••••••••${savedStreamKey.takeLast(4)}",
+                        color = colors.textMuted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("KU LIVE Stream Key", savedStreamKey))
+                            Toast.makeText(context, "Stream key copied", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 40.dp)
+                            .testTag("settings_copy_stream_key_button"),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy Key", modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Copy Key", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AppearanceSettingsCard() {
+    val colors = KuTheme.colors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val studioPrefs = remember(context) { StudioPreferences(context) }
+
+    val themeModeStr by studioPrefs.themeMode.collectAsStateWithLifecycle(
+        initialValue = studioPrefs.getThemeModeSync()
+    )
+    val amoledBlack by studioPrefs.amoledBlackEnabled.collectAsStateWithLifecycle(
+        initialValue = studioPrefs.isAmoledBlackEnabledSync()
+    )
+    val currentMode = remember(themeModeStr) { KuThemeMode.fromString(themeModeStr) }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .testTag("appearance_settings_card"),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Palette,
+                    contentDescription = "Appearance",
+                    tint = colors.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column {
+                    Text("Appearance", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text("Choose light, dark, or AMOLED black theme", color = colors.textMuted, fontSize = 11.sp)
+                }
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                KuThemeMode.entries.forEach { mode ->
+                    key(mode.id) {
+                        val selected = currentMode == mode
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                scope.launch { studioPrefs.setThemeMode(mode.id) }
+                            },
+                            label = {
+                                Text(
+                                    text = mode.label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = colors.primary,
+                                selectedLabelColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("theme_mode_${mode.id.lowercase()}")
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = colors.border.copy(alpha = 0.6f))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { scope.launch { studioPrefs.setAmoledBlackEnabled(!amoledBlack) } },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DarkMode,
+                    contentDescription = "AMOLED Black",
+                    tint = colors.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "AMOLED Black",
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        text = "Use pure black background in dark theme",
+                        color = colors.textMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Switch(
+                    checked = amoledBlack,
+                    onCheckedChange = { enabled ->
+                        scope.launch { studioPrefs.setAmoledBlackEnabled(enabled) }
+                    },
+                    modifier = Modifier.testTag("amoled_black_switch")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudioModeSettingsCard(
+    externalMode: CanvasMode?,
+    onExternalSelectMode: ((CanvasMode) -> Unit)?,
+    externalLocked: Boolean?
+) {
+    val colors = KuTheme.colors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val studioPrefs = remember(context) { StudioPreferences(context) }
+    val engine = remember(context) { RtmpStreamEngine.getInstance(context) }
+    val prefMode by studioPrefs.activeCanvasMode.collectAsStateWithLifecycle(
+        initialValue = studioPrefs.getActiveCanvasModeSync()
+    )
+    val streamState by engine.rtmpClient.streamState.collectAsStateWithLifecycle()
+    val currentMode = externalMode ?: prefMode
+    val isLocked = externalLocked ?: (
+        streamState == StreamState.LIVE ||
+            streamState == StreamState.STALLED ||
+            streamState == StreamState.CONNECTING ||
+            streamState == StreamState.PREPARING ||
+            streamState == StreamState.RECONNECTING ||
+            streamState == StreamState.PAUSED
+        )
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .testTag("settings_studio_mode_card"),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = "Studio mode",
+                        tint = colors.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Studio mode",
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.accentSoft)
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = currentMode.shortToggleLabel,
+                        color = colors.onAccentSoft,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            CanvasMode.entries.forEach { mode ->
+                key(mode.id) {
+                    val isSelected = currentMode == mode
+                    val handleSelect: () -> Unit = {
+                        if (!isLocked && currentMode != mode) {
+                            if (onExternalSelectMode != null) {
+                                onExternalSelectMode(mode)
+                            } else {
+                                engine.setCanvasMode(mode)
+                                scope.launch { studioPrefs.setActiveCanvasMode(mode) }
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isSelected) colors.accentSoft.copy(alpha = 0.45f) else colors.surfaceElevated)
+                            .border(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) colors.primary else colors.border,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .clickable(enabled = !isLocked, onClick = handleSelect)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag("settings_studio_mode_${mode.id.lowercase()}"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = isSelected,
+                            onClick = handleSelect,
+                            enabled = !isLocked
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = mode.displayLabel,
+                                color = if (isLocked && !isSelected) colors.textMuted else colors.textPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = if (mode == CanvasMode.LANDSCAPE) {
+                                    "Standard 16:9 scenes and overlays"
+                                } else {
+                                    "Isolated 9:16 vertical scenes and layouts"
+                                },
+                                color = colors.textMuted,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (isLocked) {
+                Text(
+                    text = "Stop the stream to change mode",
+                    color = colors.warningOrange,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.testTag("settings_studio_mode_locked_note")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScaleModeSettingsCard(
+    currentScaleMode: ScreenScaleMode,
+    activeCanvasMode: CanvasMode? = null,
+    onSelectScaleMode: (ScreenScaleMode) -> Unit
+) {
+    val colors = KuTheme.colors
+    val context = LocalContext.current
+    val studioPrefs = remember(context) { StudioPreferences(context) }
+    val prefCanvasMode by studioPrefs.activeCanvasMode.collectAsStateWithLifecycle(
+        initialValue = studioPrefs.getActiveCanvasModeSync()
+    )
+    val resolvedCanvasMode = activeCanvasMode ?: prefCanvasMode
+    val scaleOptions = remember(resolvedCanvasMode) { ScreenScaleMode.optionsForMode(resolvedCanvasMode) }
+    val sanitizedScaleMode = remember(currentScaleMode, resolvedCanvasMode, scaleOptions) {
+        if (currentScaleMode in scaleOptions) currentScaleMode else ScreenScaleMode.defaultForMode(resolvedCanvasMode)
+    }
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .testTag("settings_scale_mode_card"),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.AspectRatio, contentDescription = null, tint = colors.primary, modifier = Modifier.size(22.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text("Gameplay Screen Scaling", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.accentSoft)
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = sanitizedScaleMode.shortLabel,
+                        color = colors.onAccentSoft,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            scaleOptions.forEach { mode ->
+                key(mode.name) {
+                    val isSelected = sanitizedScaleMode == mode
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isSelected) colors.accentSoft.copy(alpha = 0.45f) else colors.surfaceElevated)
+                            .border(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) colors.primary else colors.border,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .clickable { onSelectScaleMode(mode) }
+                            .padding(12.dp)
+                            .testTag("scale_mode_setting_${mode.id.lowercase()}"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = isSelected,
+                            onClick = { onSelectScaleMode(mode) }
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = mode.label,
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = mode.description,
+                                color = colors.textMuted,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingControlsSettingItem() {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val studioPrefs = remember(context) { StudioPreferences(context) }
+    val floatingEnabled by studioPrefs.floatingControlsEnabled.collectAsStateWithLifecycle(
+        initialValue = studioPrefs.isFloatingControlsEnabledSync()
+    )
+
+    var hasOverlayPermission by remember(context) { mutableStateOf(canDrawOverlaysCompat(context)) }
+    var pendingEnableFloating by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = canDrawOverlaysCompat(context)
+                hasOverlayPermission = granted
+                if (pendingEnableFloating) {
+                    pendingEnableFloating = false
+                    scope.launch { studioPrefs.setFloatingControlsEnabled(granted) }
+                    if (!granted) {
+                        Toast.makeText(context, "Overlay permission denied; Floating Controls off", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val overlayPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        val granted = canDrawOverlaysCompat(context)
+        hasOverlayPermission = granted
+        pendingEnableFloating = false
+        scope.launch { studioPrefs.setFloatingControlsEnabled(granted) }
+        if (!granted) {
+            Toast.makeText(context, "Overlay permission denied; Floating Controls off", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    SettingSwitchCard(
+        title = "Floating Controls",
+        subtitle = if (floatingEnabled && !hasOverlayPermission) {
+            "Allow display over apps permission"
+        } else {
+            "Show quick-control bubble over your game"
+        },
+        icon = Icons.Rounded.Layers,
+        checked = floatingEnabled,
+        onCheckedChange = { enabled ->
+            if (!enabled) {
+                pendingEnableFloating = false
+                scope.launch { studioPrefs.setFloatingControlsEnabled(false) }
+            } else if (canDrawOverlaysCompat(context)) {
+                hasOverlayPermission = true
+                scope.launch { studioPrefs.setFloatingControlsEnabled(true) }
+            } else {
+                pendingEnableFloating = true
+                scope.launch { studioPrefs.setFloatingControlsEnabled(false) }
+                try {
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:${context.packageName}")
+                    )
+                    overlayPermissionLauncher.launch(intent)
+                } catch (_: Exception) {
+                    try {
+                        overlayPermissionLauncher.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+                    } catch (_: Exception) {
+                        pendingEnableFloating = false
+                        Toast.makeText(context, "Unable to open overlay settings", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        },
+        modifier = Modifier.testTag("floating_controls_switch_card")
+    )
+}
+
+@Composable
+private fun HideIconSettingItem() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val studioPrefs = remember(context) { StudioPreferences(context) }
+    val captureSafeNotification by studioPrefs.captureSafeNotificationMode.collectAsStateWithLifecycle(
+        initialValue = studioPrefs.isCaptureSafeNotificationModeSync()
+    )
+
+    SettingSwitchCard(
+        title = "Hide Floating Bubble",
+        subtitle = "Use notification controls instead of bubble",
+        icon = Icons.Rounded.NotificationsActive,
+        checked = captureSafeNotification,
+        onCheckedChange = { captureSafe ->
+            scope.launch {
+                studioPrefs.setCaptureSafeNotificationMode(captureSafe)
+                val engine = RtmpStreamEngine.getInstance(context)
+                FloatingControlManager
+                    .getInstance(context)
+                    .setCaptureSafeNotificationModeEnabled(captureSafe, engine.isSessionLive())
+            }
+        },
+        modifier = Modifier.testTag("capture_safe_notification_switch_card")
+    )
+}
+
+@Composable
+private fun FreezeScreenSettingItem() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val studioPrefs = remember(context) { StudioPreferences(context) }
+    val freezeScreenInStudio by studioPrefs.freezeScreenInStudio.collectAsStateWithLifecycle(
+        initialValue = studioPrefs.isFreezeScreenInStudioSync()
+    )
+
+    SettingSwitchCard(
+        title = "Freeze Game in Studio",
+        subtitle = "Hold last game frame while Studio is open",
+        icon = Icons.Rounded.VisibilityOff,
+        checked = freezeScreenInStudio,
+        onCheckedChange = { freeze ->
+            scope.launch {
+                studioPrefs.setFreezeScreenInStudio(freeze)
+                RtmpStreamEngine
+                    .getInstance(context)
+                    .refreshHoldScreenFrameState()
+            }
+        },
+        modifier = Modifier.testTag("freeze_screen_in_studio_switch_card")
+    )
+}
+
+@Composable
+private fun SafeVideoModeSettingItem() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val studioPrefs = remember(context) { StudioPreferences(context) }
+    val safeVideoMode by studioPrefs.safeVideoMode.collectAsStateWithLifecycle(
+        initialValue = studioPrefs.isSafeVideoModeSync()
+    )
+
+    SettingSwitchCard(
+        title = "Safe Video Mode",
+        subtitle = "Cap video layers to 720p for stability",
+        icon = Icons.Rounded.Shield,
+        checked = safeVideoMode,
+        onCheckedChange = { safeMode ->
+            scope.launch {
+                studioPrefs.setSafeVideoMode(safeMode)
+                val engine = RtmpStreamEngine.getInstance(context)
+                val activeId = engine.activeSceneId.value
+                if (activeId != null) {
+                    engine.activateSceneAndAwait(
+                        sceneId = activeId,
+                        preloadedSources = engine.activeSources.value,
+                        restartMediaFromStart = false
+                    )
+                }
+            }
+        },
+        modifier = Modifier.testTag("safe_video_mode_switch_card")
+    )
+}
+
+@Composable
+private fun AutoReconnectSettingItem() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val studioPrefs = remember(context) { StudioPreferences(context) }
+    val autoReconnectEnabled by studioPrefs.autoReconnectEnabled.collectAsStateWithLifecycle(
+        initialValue = studioPrefs.isAutoReconnectEnabledSync()
+    )
+
+    SettingSwitchCard(
+        title = "Auto Reconnect",
+        subtitle = "Reconnect automatically if network connection drops",
+        icon = Icons.Rounded.WifiFind,
+        checked = autoReconnectEnabled,
+        onCheckedChange = { enabled ->
+            scope.launch {
+                studioPrefs.setAutoReconnectEnabled(enabled)
+            }
+        },
+        modifier = Modifier.testTag("auto_reconnect_switch_card")
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VideoBitrateModeCard() {
+    val colors = KuTheme.colors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val studioPrefs = remember(context) { StudioPreferences(context) }
+    val bitrateMode by studioPrefs.videoBitrateMode.collectAsStateWithLifecycle(
+        initialValue = studioPrefs.getVideoBitrateModeSync()
+    )
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .testTag("video_bitrate_mode_card"),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Rounded.Tune,
+                    contentDescription = "Bitrate mode",
+                    tint = colors.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = "Bitrate Mode",
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    Text(
+                        text = if (bitrateMode == StudioPreferences.VIDEO_BITRATE_MODE_CBR) {
+                            "Constant bitrate keeps live ingest steady"
+                        } else {
+                            "Variable bitrate adapts to scene complexity"
+                        },
+                        color = colors.textMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                VIDEO_BITRATE_MODE_OPTIONS.forEach { (mode, label) ->
+                    key(mode) {
+                        val selected = bitrateMode == mode
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                scope.launch { studioPrefs.setVideoBitrateMode(mode) }
+                            },
+                            label = {
+                                Text(
+                                    text = label,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = colors.primary,
+                                selectedLabelColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("bitrate_mode_option_$mode")
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MaxReconnectTimeCard() {
+    val colors = KuTheme.colors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val studioPrefs = remember(context) { StudioPreferences(context) }
+    val maxReconnectMinutes by studioPrefs.maxReconnectMinutes.collectAsStateWithLifecycle(
+        initialValue = studioPrefs.getMaxReconnectMinutesSync()
+    )
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .testTag("max_reconnect_time_card"),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Timer, contentDescription = "Max reconnect time", tint = colors.primary, modifier = Modifier.size(22.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text("Max Reconnect Time", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(
+                            text = if (maxReconnectMinutes <= 0) "Keep retrying until connection returns" else "Stop reconnecting after selected timeout",
+                            color = colors.textMuted,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                MAX_RECONNECT_OPTIONS.forEach { (minutes, label) ->
+                    key(minutes) {
+                        val selected = maxReconnectMinutes == minutes
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                scope.launch { studioPrefs.setMaxReconnectMinutes(minutes) }
+                            },
+                            label = {
+                                Text(
+                                    text = label,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = colors.primary,
+                                selectedLabelColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("max_reconnect_option_$minutes")
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KeepScreenOnSettingItem() {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val studioPrefs = remember(context) { StudioPreferences(context) }
+    val keepScreenOnWhileLive by studioPrefs.keepScreenOnWhileLive.collectAsStateWithLifecycle(
+        initialValue = studioPrefs.isKeepScreenOnWhileLiveSync()
+    )
+    var hasOverlayPermission by remember(context) { mutableStateOf(canDrawOverlaysCompat(context)) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasOverlayPermission = canDrawOverlaysCompat(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    SettingSwitchCard(
+        title = "Keep Screen On",
+        subtitle = if (keepScreenOnWhileLive && !hasOverlayPermission) {
+            "Requires overlay permission to stay awake"
+        } else {
+            "Prevent screen sleep during live stream"
+        },
+        icon = Icons.Rounded.ScreenLockPortrait,
+        checked = keepScreenOnWhileLive,
+        onCheckedChange = { enabled ->
+            scope.launch {
+                studioPrefs.setKeepScreenOnWhileLive(enabled)
+                LiveStreamService.refreshKeepScreenOnOverlay(context)
+            }
+        },
+        modifier = Modifier.testTag("keep_screen_on_switch_card")
+    )
+}
+
+@Composable
+private fun ResumeAfterCrashSettingItem() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val studioPrefs = remember(context) { StudioPreferences(context) }
+    val resumeAfterCrash by studioPrefs.resumeAfterCrash.collectAsStateWithLifecycle(
+        initialValue = studioPrefs.isResumeAfterCrashEnabledSync()
+    )
+
+    SettingSwitchCard(
+        title = "Resume After Crash",
+        subtitle = "Offer 1-tap resume after unexpected stop",
+        icon = Icons.Rounded.Restore,
+        checked = resumeAfterCrash,
+        onCheckedChange = { enabled ->
+            scope.launch {
+                studioPrefs.setResumeAfterCrash(enabled)
+            }
+        },
+        modifier = Modifier.testTag("resume_after_crash_switch_card")
+    )
+}
+
+@Composable
+private fun BatteryOptimizationCard() {
+    val colors = KuTheme.colors
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isIgnoringBatteryOpt by remember(context) { mutableStateOf(isIgnoringBatteryOptimizationsCompat(context)) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isIgnoringBatteryOpt = isIgnoringBatteryOptimizationsCompat(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .testTag("battery_optimization_card"),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.BatteryChargingFull,
+                contentDescription = "Battery optimization",
+                tint = if (isIgnoringBatteryOpt) colors.success else colors.primary,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Battery Optimization",
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+                Text(
+                    text = if (isIgnoringBatteryOpt) {
+                        "Unrestricted background running enabled"
+                    } else {
+                        "Disable battery limits for long streams"
+                    },
+                    color = if (isIgnoringBatteryOpt) colors.success else colors.textMuted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Button(
+                onClick = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        try {
+                            val intent = Intent(
+                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:${context.packageName}")
+                            )
+                            context.startActivity(intent)
+                        } catch (_: Exception) {
+                            try {
+                                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                            } catch (_: Exception) {
+                                Toast.makeText(context, "Unable to open battery settings", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    } else {
+                        Toast.makeText(context, "Not needed on this Android version", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                enabled = !isIgnoringBatteryOpt,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.primary,
+                    contentColor = Color.White
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("battery_optimization_button")
+            ) {
+                Text(
+                    text = if (isIgnoringBatteryOpt) "Enabled" else "Allow",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun KeepDualMicAliveRow() {
+    val context = LocalContext.current
+    SettingRowCard(
+        title = "Keep Dual Mic alive (autostart / background)",
+        subtitle = "Open phone autostart and background app settings",
+        icon = Icons.Rounded.Shield,
+        modifier = Modifier.testTag("keep_dual_mic_alive_row"),
+        onClick = {
+            val opened = OemBackgroundSettings.openBackgroundSettings(context)
+            if (!opened) {
+                Toast.makeText(context, "Unable to open background settings", Toast.LENGTH_SHORT).show()
+            }
+        }
+    )
+}
+
+@Composable
+private fun BatteryOptimizationGuideCard() {
+    val colors = KuTheme.colors
+    val context = LocalContext.current
+    val studioPrefs = remember(context) { StudioPreferences(context) }
+    var visible by remember(context) {
+        mutableStateOf(
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                !isIgnoringBatteryOptimizationsCompat(context) &&
+                !studioPrefs.hasShownBatteryOptGuideSync()
+        )
+    }
+
+    if (!visible) return
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, colors.primary.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+            .testTag("battery_opt_guide_card"),
+        colors = CardDefaults.cardColors(containerColor = colors.accentSoft),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Set Battery to Unrestricted",
+                color = colors.textPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp
+            )
+            Text(
+                text = "To prevent Android from pausing or cutting streams after 20+ minutes, set KU LIVE battery usage to Unrestricted.",
+                color = colors.textMuted,
+                fontSize = 12.sp
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        studioPrefs.markBatteryOptGuideShown()
+                        visible = false
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            try {
+                                val intent = Intent(
+                                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                                context.startActivity(intent)
+                            } catch (_: Exception) {
+                                try {
+                                    context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                                } catch (_: Exception) {
+                                    Toast.makeText(context, "Unable to open battery settings", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("battery_opt_guide_allow_button"),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primary,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text("Open Battery Settings", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = {
+                        studioPrefs.markBatteryOptGuideShown()
+                        visible = false
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("battery_opt_guide_dismiss_button")
+                ) {
+                    Text("Got it", fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DebugStressModeSettingItem() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val studioPrefs = remember(context) { StudioPreferences(context) }
+    val debugStressMode by studioPrefs.debugStressMode.collectAsStateWithLifecycle(
+        initialValue = studioPrefs.isDebugStressModeEnabledSync()
+    )
+
+    SettingSwitchCard(
+        title = "Stress Mode (Debug)",
+        subtitle = "Simulate network drops for stability testing",
+        icon = Icons.Rounded.Science,
+        checked = debugStressMode,
+        onCheckedChange = { enabled ->
+            scope.launch {
+                studioPrefs.setDebugStressMode(enabled)
+            }
+        },
+        modifier = Modifier.testTag("debug_stress_mode_switch_card")
+    )
+}
+
+@Composable
+private fun ShowOverlayDeveloperItem() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val studioPrefs = remember(context) { StudioPreferences(context) }
+    val showOverlay by studioPrefs.showOverlayInStream.collectAsStateWithLifecycle(initialValue = false)
+
+    SettingSwitchCard(
+        title = "Show Overlay in Stream",
+        subtitle = "Include floating overlay in broadcast output",
+        icon = Icons.Rounded.BugReport,
+        checked = showOverlay,
+        onCheckedChange = { show ->
+            RtmpStreamEngine
+                .getExistingInstanceOrNull()
+                ?.compositor
+                ?.showOverlayInStream = show
+            scope.launch { studioPrefs.setShowOverlayInStream(show) }
+        }
+    )
+}
+
+@Composable
+fun SettingRowCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = KuTheme.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.surface)
+            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(imageVector = icon, contentDescription = title, tint = colors.primary, modifier = Modifier.size(22.dp))
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text(
+                text = subtitle,
+                color = colors.textMuted,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.textMuted)
+    }
+}
+
+@Composable
+fun SettingSwitchCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = KuTheme.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.surface)
+            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .clickable { onCheckedChange(!checked) }
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(imageVector = icon, contentDescription = title, tint = colors.primary, modifier = Modifier.size(22.dp))
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text(
+                text = subtitle,
+                color = colors.textMuted,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+fun AboutSettingsCard(
+    modifier: Modifier = Modifier
+) {
+    val colors = KuTheme.colors
+    val context = LocalContext.current
+    val mailAddress = "workajaygamer@gmail.com"
+    val discordUrl = "https://discord.gg/fpxpc5FsQW"
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.surface)
+            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .padding(16.dp)
+            .testTag("settings_about_card"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "About",
+            color = colors.primary,
+            fontWeight = FontWeight.Bold,
+            fontSize = 12.sp
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            KuBrandMark(size = 40.dp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "KU LIVE",
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 16.sp
+                )
+                Text(
+                    text = "Version ${BuildConfig.VERSION_NAME}",
+                    color = colors.textMuted,
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        HorizontalDivider(color = colors.border)
+
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = "Contact",
+                color = colors.textPrimary,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp
+            )
+            Text(
+                text = mailAddress,
+                color = colors.textMuted,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            OutlinedButton(
+                onClick = {
+                    val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$mailAddress")).apply {
+                        putExtra(Intent.EXTRA_SUBJECT, "KU LIVE v${BuildConfig.VERSION_NAME}")
+                        if (context !is android.app.Activity) {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    }
+                    try {
+                        context.startActivity(intent)
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "No email app found", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("about_mail_button"),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Email,
+                    contentDescription = "Email $mailAddress",
+                    tint = colors.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Mail", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            }
+
+            OutlinedButton(
+                onClick = {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(discordUrl)).apply {
+                        if (context !is android.app.Activity) {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    }
+                    try {
+                        context.startActivity(intent)
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "Unable to open Discord link", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("about_discord_button"),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_discord),
+                    contentDescription = "Join Discord",
+                    tint = colors.secondary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Discord", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            }
+        }
+    }
+}

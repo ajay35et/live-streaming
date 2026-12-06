@@ -1,0 +1,705 @@
+package com.zerolag.livestudio.ui.navigation
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.zerolag.livestudio.data.models.CameraShape
+import com.zerolag.livestudio.data.models.ScreenScaleMode
+import com.zerolag.livestudio.data.models.SourceType
+import com.zerolag.livestudio.data.models.StreamDestination
+import com.zerolag.livestudio.data.models.StreamState
+import com.zerolag.livestudio.data.preferences.StudioPreferences
+import com.zerolag.livestudio.streaming.engine.RtmpStreamEngine
+import com.zerolag.livestudio.streaming.service.LiveStreamService
+import com.zerolag.livestudio.ui.screens.*
+import com.zerolag.livestudio.ui.viewmodel.StreamViewModel
+import com.zerolag.livestudio.ui.viewmodel.StudioViewModel
+import com.zerolag.livestudio.util.LiveSessionSnapshot
+import com.zerolag.livestudio.util.LiveSessionTracker
+import com.zerolag.livestudio.util.getMissingStartupRuntimePermissions
+
+private fun hasOverlayPermissionCompat(ctx: Context): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(ctx)
+
+internal fun shouldRequestMediaProjectionUpFront(hasActiveProjection: Boolean): Boolean = !hasActiveProjection
+
+@Composable
+fun AppNavigation(
+    studioViewModel: StudioViewModel = viewModel(),
+    streamViewModel: StreamViewModel = viewModel(),
+    reacquireScreenCaptureTrigger: Int = 0,
+    resumeCrashedStreamTrigger: Int = 0,
+    onRequestScreenCapture: (onConsentGranted: () -> Unit, onConsentDenied: () -> Unit) -> Unit = { _, _ -> }
+) {
+    val navController = rememberNavController()
+    val context = LocalContext.current
+    val studioPrefs = remember(context) { StudioPreferences(context) }
+
+    var showOverlayPermissionDialog by remember { mutableStateOf(false) }
+    var pendingGoLiveNavigateToPreview by remember { mutableStateOf(false) }
+    var showScreenCaptureDeniedDialog by remember { mutableStateOf(false) }
+    var pendingRetryNavigateToPreview by remember { mutableStateOf(false) }
+    var recoverableSession by remember {
+        mutableStateOf<LiveSessionSnapshot?>(null)
+    }
+    var crashDialogDismissedForSession by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit, resumeCrashedStreamTrigger) {
+        val engine = RtmpStreamEngine.getInstance(context)
+        if (!engine.isSessionLive() && studioPrefs.isResumeAfterCrashEnabledSync()) {
+            val found = LiveSessionTracker.getRecoverableSession(context)
+            if (found != null && (!crashDialogDismissedForSession || resumeCrashedStreamTrigger > 0)) {
+                recoverableSession = found
+            }
+        }
+    }
+
+    LaunchedEffect(reacquireScreenCaptureTrigger) {
+        if (reacquireScreenCaptureTrigger > 0) {
+            onRequestScreenCapture({}, {})
+        }
+    }
+
+    fun proceedWithMediaProjectionAndStart(navigateToPreview: Boolean) {
+        val engine = RtmpStreamEngine.getInstance(context)
+        if (shouldRequestMediaProjectionUpFront(engine.mediaProjection != null)) {
+            onRequestScreenCapture(
+                {
+                    showScreenCaptureDeniedDialog = false
+                    streamViewModel.startStream()
+                    if (navigateToPreview) {
+                        navController.navigate("live_preview")
+                    }
+                },
+                {
+                    engine.setGoLiveRequested(false)
+                    pendingRetryNavigateToPreview = navigateToPreview
+                    showScreenCaptureDeniedDialog = true
+                }
+            )
+        } else {
+            streamViewModel.startStream()
+            if (navigateToPreview) {
+                navController.navigate("live_preview")
+            }
+        }
+    }
+
+    val overlayPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (hasOverlayPermissionCompat(context)) {
+            proceedWithMediaProjectionAndStart(pendingGoLiveNavigateToPreview)
+        } else {
+            RtmpStreamEngine.getInstance(context).setGoLiveRequested(false)
+            Toast.makeText(
+                context,
+                "Overlay permission denied. Tap Skip to stream without floating controls.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    fun beginGoLiveFlow(navigateToPreview: Boolean) {
+        val currentProfile = streamViewModel.selectedProfile.value
+        if (currentProfile == null || currentProfile.rtmpUrl.isEmpty()) {
+            navController.navigate("rtmp_config?destination=CUSTOM_RTMP")
+            return
+        }
+        RtmpStreamEngine.getInstance(context).setGoLiveRequested(true)
+        val floatingEnabled = studioPrefs.isFloatingControlsEnabledSync()
+        if (floatingEnabled && !hasOverlayPermissionCompat(context)) {
+            pendingGoLiveNavigateToPreview = navigateToPreview
+            showOverlayPermissionDialog = true
+        } else {
+            proceedWithMediaProjectionAndStart(navigateToPreview)
+        }
+    }
+
+    if (showOverlayPermissionDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showOverlayPermissionDialog = false
+                RtmpStreamEngine.getInstance(context).setGoLiveRequested(false)
+            },
+            modifier = Modifier.safeDrawingPadding(),
+            title = {
+                Text("Floating Controls Permission", fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text("Allow 'Display over other apps' permission for floating controls.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showOverlayPermissionDialog = false
+                        try {
+                            val intent = Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:${context.packageName}")
+                            )
+                            overlayPermissionLauncher.launch(intent)
+                        } catch (_: Exception) {
+                            try {
+                                overlayPermissionLauncher.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+                            } catch (e: Exception) {
+                                RtmpStreamEngine.getInstance(context).setGoLiveRequested(false)
+                                Toast.makeText(context, "Unable to open overlay settings", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("overlay_permission_allow_button")
+                ) {
+                    Text("Allow", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showOverlayPermissionDialog = false
+                        proceedWithMediaProjectionAndStart(pendingGoLiveNavigateToPreview)
+                    },
+                    modifier = Modifier.testTag("overlay_permission_skip_button")
+                ) {
+                    Text("Skip")
+                }
+            }
+        )
+    }
+
+    if (showScreenCaptureDeniedDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showScreenCaptureDeniedDialog = false
+                RtmpStreamEngine.getInstance(context).setGoLiveRequested(false)
+            },
+            modifier = Modifier
+                .safeDrawingPadding()
+                .testTag("screen_capture_denied_dialog"),
+            title = {
+                Text("Screen Capture Required", fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text("Screen capture permission is needed to go live.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showScreenCaptureDeniedDialog = false
+                        RtmpStreamEngine.getInstance(context).setGoLiveRequested(true)
+                        proceedWithMediaProjectionAndStart(pendingRetryNavigateToPreview)
+                    },
+                    modifier = Modifier.testTag("screen_capture_retry_button")
+                ) {
+                    Text("Try Again", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showScreenCaptureDeniedDialog = false
+                        RtmpStreamEngine.getInstance(context).setGoLiveRequested(false)
+                    },
+                    modifier = Modifier.testTag("screen_capture_cancel_button")
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    recoverableSession?.let { crashedSession ->
+        AlertDialog(
+            modifier = Modifier.safeDrawingPadding(),
+            onDismissRequest = {
+                crashDialogDismissedForSession = true
+                recoverableSession = null
+            },
+            title = {
+                Text("Previous stream stopped. Resume?", fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(
+                    "Resumes with your saved RTMP profile and scene. Confirm screen capture once."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        recoverableSession = null
+                        LiveStreamService.cancelCrashRecoveryNotification(context)
+                        val engine = RtmpStreamEngine.getInstance(context)
+                        engine.setGoLiveRequested(true)
+                        streamViewModel.prepareCrashRecoverySession(
+                            profileId = crashedSession.profileId,
+                            activeSceneId = crashedSession.activeSceneId,
+                            onPrepared = { _ ->
+                                if (shouldRequestMediaProjectionUpFront(engine.mediaProjection != null)) {
+                                    onRequestScreenCapture(
+                                        {
+                                            showScreenCaptureDeniedDialog = false
+                                            streamViewModel.startStream()
+                                            navController.navigate("live_preview")
+                                        },
+                                        {
+                                            engine.setGoLiveRequested(false)
+                                            pendingRetryNavigateToPreview = true
+                                            showScreenCaptureDeniedDialog = true
+                                        }
+                                    )
+                                } else {
+                                    streamViewModel.startStream()
+                                    navController.navigate("live_preview")
+                                }
+                            },
+                            onError = { err ->
+                                engine.setGoLiveRequested(false)
+                                Toast.makeText(context, err, Toast.LENGTH_LONG).show()
+                            }
+                        )
+                    },
+                    modifier = Modifier.testTag("crash_recovery_resume_button")
+                ) {
+                    Text("Resume", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        crashDialogDismissedForSession = true
+                        recoverableSession = null
+                        LiveSessionTracker.clear(context)
+                        LiveStreamService.cancelCrashRecoveryNotification(context)
+                    },
+                    modifier = Modifier.testTag("crash_recovery_cancel_button")
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    NavHost(
+        navController = navController,
+        startDestination = "splash",
+        enterTransition = { fadeIn(animationSpec = tween(220)) },
+        exitTransition = { fadeOut(animationSpec = tween(180)) },
+        popEnterTransition = { fadeIn(animationSpec = tween(220)) },
+        popExitTransition = { fadeOut(animationSpec = tween(180)) }
+    ) {
+        composable("splash") {
+            SplashScreen(
+                onSplashFinished = {
+                    navController.navigate("home") {
+                        popUpTo("splash") { inclusive = true }
+                    }
+                }
+            )
+        }
+
+        composable("home") {
+            val streamState by streamViewModel.streamState.collectAsStateWithLifecycle()
+            val selectedProfile by streamViewModel.selectedProfile.collectAsStateWithLifecycle()
+            val activeCanvasMode by studioViewModel.activeCanvasMode.collectAsStateWithLifecycle()
+            val isHomeLoading by streamViewModel.isHomeLoading.collectAsStateWithLifecycle()
+
+            val initialPermissionsLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestMultiplePermissions()
+            ) { /* Runtime grant status is checked dynamically before camera/mic/notification use */ }
+
+            LaunchedEffect(Unit) {
+                if (!studioPrefs.isInitialPermissionsPromptedSync()) {
+                    studioPrefs.markInitialPermissionsPrompted()
+                    val missing = getMissingStartupRuntimePermissions(context)
+                    if (missing.isNotEmpty()) {
+                        initialPermissionsLauncher.launch(missing)
+                    }
+                }
+            }
+
+            HomeDashboardScreen(
+                streamState = streamState,
+                selectedProfile = selectedProfile,
+                activeCanvasMode = activeCanvasMode,
+                isLoading = isHomeLoading,
+                onNavigate = { route -> navController.navigate(route) },
+                onStartLiveClick = { beginGoLiveFlow(navigateToPreview = true) },
+                onStopLiveClick = { streamViewModel.stopStream() }
+            )
+        }
+
+        composable("destinations") {
+            DestinationSelectScreen(
+                onSelectDestination = { dest ->
+                    navController.navigate("rtmp_config?destination=${dest.name}")
+                },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(
+            route = "rtmp_config?destination={destination}",
+            arguments = listOf(
+                navArgument("destination") {
+                    type = NavType.StringType
+                    defaultValue = "CUSTOM_RTMP"
+                }
+            )
+        ) { backStackEntry ->
+            val destName = backStackEntry.arguments?.getString("destination") ?: "CUSTOM_RTMP"
+            val dest = remember(destName) {
+                try { StreamDestination.valueOf(destName) } catch (e: Exception) { StreamDestination.CUSTOM_RTMP }
+            }
+            val selectedProfile by streamViewModel.selectedProfile.collectAsStateWithLifecycle()
+            val decryptedKey by streamViewModel.decryptedKey.collectAsStateWithLifecycle()
+
+            RtmpConfigScreen(
+                initialDestination = dest,
+                savedRtmpUrl = selectedProfile?.rtmpUrl ?: "",
+                savedStreamKey = decryptedKey,
+                onSaveConfig = { name, destination, url, key, onSuccess, onError ->
+                    streamViewModel.saveProfile(
+                        name = name,
+                        destination = StreamDestination.CUSTOM_RTMP,
+                        rtmpUrl = url,
+                        streamKey = key,
+                        onSuccess = onSuccess,
+                        onError = onError
+                    )
+                },
+                onNavigateHome = {
+                    navController.navigate("home") {
+                        popUpTo("home") { inclusive = true }
+                    }
+                },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable("quality") {
+            val streamState by streamViewModel.streamState.collectAsStateWithLifecycle()
+            val selectedProfile by streamViewModel.selectedProfile.collectAsStateWithLifecycle()
+            val decryptedKey by streamViewModel.decryptedKey.collectAsStateWithLifecycle()
+            val screenScaleMode by studioViewModel.screenScaleMode.collectAsStateWithLifecycle()
+            val activeCanvasMode by studioViewModel.activeCanvasMode.collectAsStateWithLifecycle()
+            val isStreamLiveOrConnecting by remember {
+                derivedStateOf {
+                    streamState == StreamState.LIVE ||
+                        streamState == StreamState.STALLED ||
+                        streamState == StreamState.CONNECTING ||
+                        streamState == StreamState.PREPARING ||
+                        streamState == StreamState.RECONNECTING
+                }
+            }
+            StreamQualityScreen(
+                currentResolution = selectedProfile?.resolution ?: "1080p",
+                currentOrientation = "LANDSCAPE",
+                currentFps = selectedProfile?.fps ?: 30,
+                currentBitrateKbps = selectedProfile?.videoBitrateKbps ?: 4500,
+                currentScaleMode = screenScaleMode,
+                activeCanvasMode = activeCanvasMode,
+                isLive = isStreamLiveOrConnecting,
+                onSelectScaleMode = { mode ->
+                    if (!isStreamLiveOrConnecting || mode != ScreenScaleMode.MATCH_SOURCE) {
+                        studioViewModel.setScreenScaleMode(mode)
+                    }
+                },
+                onSaveQuality = { res, orientation, fps, bitrate ->
+                    if (!isStreamLiveOrConnecting) {
+                        selectedProfile?.let { prof ->
+                            streamViewModel.saveProfile(
+                                name = prof.profileName,
+                                destination = prof.destination,
+                                rtmpUrl = prof.rtmpUrl,
+                                streamKey = decryptedKey,
+                                resolution = res,
+                                streamOrientation = orientation,
+                                fps = fps,
+                                videoBitrateKbps = bitrate
+                            )
+                        }
+                    }
+                },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable("permissions") {
+            PermissionSetupScreen(
+                onPermissionsGranted = { navController.popBackStack() },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable("live") {
+            LivePreviewRoute(
+                streamViewModel = streamViewModel,
+                onResumeScreenCaptureClick = { onRequestScreenCapture({}, {}) },
+                onNavigate = { route -> navController.navigate(route) }
+            )
+        }
+
+        composable("live_preview") {
+            LivePreviewRoute(
+                streamViewModel = streamViewModel,
+                onResumeScreenCaptureClick = { onRequestScreenCapture({}, {}) },
+                onNavigate = { route -> navController.navigate(route) }
+            )
+        }
+
+        composable("studio") {
+            LiveStudioRoute(
+                studioViewModel = studioViewModel,
+                streamViewModel = streamViewModel,
+                onRequestScreenCapture = { onGranted -> onRequestScreenCapture(onGranted, {}) },
+                onNavigate = { route -> navController.navigate(route) }
+            )
+        }
+
+        composable("scenes") {
+            val scenes by studioViewModel.allScenes.collectAsStateWithLifecycle()
+            val selectedSceneId by studioViewModel.selectedSceneId.collectAsStateWithLifecycle()
+            val activeCanvasMode by studioViewModel.activeCanvasMode.collectAsStateWithLifecycle()
+            SceneManagerScreen(
+                scenes = scenes,
+                selectedSceneId = selectedSceneId,
+                activeCanvasMode = activeCanvasMode,
+                onSelectScene = { id -> studioViewModel.selectScene(id) },
+                onCreateScene = { name -> studioViewModel.createScene(name) },
+                onRenameScene = { scene, name -> studioViewModel.renameScene(scene, name) },
+                onDuplicateScene = { scene -> studioViewModel.duplicateScene(scene) },
+                onMoveSceneOrder = { id, up -> studioViewModel.moveSceneOrder(id, up) },
+                onDeleteScene = { scene -> studioViewModel.deleteScene(scene) },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable("sources") {
+            val sources by studioViewModel.currentSources.collectAsStateWithLifecycle()
+            SourceManagerScreen(
+                sources = sources,
+                onToggleVisibility = { source -> studioViewModel.toggleSourceVisibility(source) },
+                onDeleteSource = { source -> studioViewModel.deleteSource(source) },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable("camera_settings") {
+            CameraSettingsScreen(
+                onAddOrUpdateCamera = { shape, isFront, isMirrored ->
+                    val shapeStr = if (shape == CameraShape.CIRCULAR) "CIRCULAR" else "RECTANGULAR"
+                    val json = "{\"shape\":\"$shapeStr\",\"isFront\":$isFront,\"mirrored\":$isMirrored}"
+                    studioViewModel.addSource(SourceType.CAMERA, "Facecam", json)
+                },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable("text_overlay_editor") {
+            TextOverlayEditorScreen(
+                onAddTextSource = { text, color, bg ->
+                    val json = "{\"text\":\"$text\",\"color\":\"$color\",\"bgColor\":\"$bg\",\"fontSize\":18}"
+                    studioViewModel.addSource(SourceType.TEXT, "Text: $text", json)
+                },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable("image_overlay_editor") {
+            ImageOverlayEditorScreen(
+                onAddImageSource = { uri ->
+                    val json = "{\"imageUri\":\"$uri\"}"
+                    studioViewModel.addSource(SourceType.IMAGE, "Image Overlay", json)
+                },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable("browser_source_editor") {
+            BrowserSourceEditorScreen(
+                onAddBrowserSource = { url ->
+                    val json = com.zerolag.livestudio.capture.BrowserLayerManager.buildConfigJson(url = url)
+                    studioViewModel.addSource(SourceType.BROWSER, "Browser Overlay", json)
+                },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable("audio") {
+            AudioMixerScreen(
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable("settings") {
+            val screenScaleMode by studioViewModel.screenScaleMode.collectAsStateWithLifecycle()
+            val activeCanvasMode by studioViewModel.activeCanvasMode.collectAsStateWithLifecycle()
+            val streamState by streamViewModel.streamState.collectAsStateWithLifecycle()
+            val selectedProfile by streamViewModel.selectedProfile.collectAsStateWithLifecycle()
+            val decryptedKey by streamViewModel.decryptedKey.collectAsStateWithLifecycle()
+            val isCanvasModeLocked = streamState == StreamState.LIVE ||
+                streamState == StreamState.STALLED ||
+                streamState == StreamState.CONNECTING ||
+                streamState == StreamState.PREPARING ||
+                streamState == StreamState.RECONNECTING ||
+                streamState == StreamState.PAUSED
+            GeneralSettingsScreen(
+                currentScaleMode = screenScaleMode,
+                onSelectScaleMode = { mode -> studioViewModel.setScreenScaleMode(mode) },
+                activeCanvasMode = activeCanvasMode,
+                onSelectCanvasMode = { mode -> studioViewModel.switchCanvasMode(mode) },
+                isCanvasModeLocked = isCanvasModeLocked,
+                savedRtmpUrl = selectedProfile?.rtmpUrl ?: "",
+                savedStreamKey = decryptedKey,
+                onNavigate = { route -> navController.navigate(route) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun LivePreviewRoute(
+    streamViewModel: StreamViewModel,
+    onResumeScreenCaptureClick: () -> Unit,
+    onNavigate: (String) -> Unit
+) {
+    val streamState by streamViewModel.streamState.collectAsStateWithLifecycle()
+    val bitrateKbps by streamViewModel.bitrateKbps.collectAsStateWithLifecycle()
+    val fps by streamViewModel.fps.collectAsStateWithLifecycle()
+    val durationSeconds by streamViewModel.durationSeconds.collectAsStateWithLifecycle()
+    val droppedFrames by streamViewModel.droppedFrames.collectAsStateWithLifecycle()
+    val errorMessage by streamViewModel.errorMessage.collectAsStateWithLifecycle()
+    val diagnostics by streamViewModel.diagnostics.collectAsStateWithLifecycle()
+    val reconnectStatus by streamViewModel.reconnectStatus.collectAsStateWithLifecycle()
+    val isScreenCaptureInterrupted by streamViewModel.isScreenCaptureInterrupted.collectAsStateWithLifecycle()
+    val isMemoryWarningActive by streamViewModel.isMemoryWarningActive.collectAsStateWithLifecycle()
+    val thermalWarning by streamViewModel.thermalWarning.collectAsStateWithLifecycle()
+
+    LivePreviewScreen(
+        streamState = streamState,
+        bitrateKbps = bitrateKbps,
+        fps = fps,
+        durationSeconds = durationSeconds,
+        droppedFrames = droppedFrames,
+        errorMessage = errorMessage,
+        diagnostics = diagnostics,
+        reconnectStatus = reconnectStatus,
+        isScreenCaptureInterrupted = isScreenCaptureInterrupted,
+        isMemoryWarningActive = isMemoryWarningActive,
+        thermalWarning = thermalWarning,
+        onResumeScreenCaptureClick = onResumeScreenCaptureClick,
+        onStopLiveClick = { streamViewModel.stopStream() },
+        onNavigate = onNavigate
+    )
+}
+
+@Composable
+private fun LiveStudioRoute(
+    studioViewModel: StudioViewModel,
+    streamViewModel: StreamViewModel,
+    onRequestScreenCapture: (onConsentGranted: () -> Unit) -> Unit,
+    onNavigate: (String) -> Unit
+) {
+    val scenes by studioViewModel.allScenes.collectAsStateWithLifecycle()
+    val selectedSceneId by studioViewModel.selectedSceneId.collectAsStateWithLifecycle()
+    val sources by studioViewModel.currentSources.collectAsStateWithLifecycle()
+    val selectedSourceId by studioViewModel.selectedSourceId.collectAsStateWithLifecycle()
+    val streamState by streamViewModel.streamState.collectAsStateWithLifecycle()
+    val isBrbActive by studioViewModel.isBrbActive.collectAsStateWithLifecycle()
+    val selectedProfile by streamViewModel.selectedProfile.collectAsStateWithLifecycle()
+    val canvasDimensions by studioViewModel.canvasDimensions.collectAsStateWithLifecycle()
+    val activeCanvasMode by studioViewModel.activeCanvasMode.collectAsStateWithLifecycle()
+    val screenScaleMode by studioViewModel.screenScaleMode.collectAsStateWithLifecycle()
+    val screenLookSettings by studioViewModel.screenLookSettings.collectAsStateWithLifecycle()
+    val captureWarning by studioViewModel.captureWarning.collectAsStateWithLifecycle()
+    val reconnectStatus by streamViewModel.reconnectStatus.collectAsStateWithLifecycle()
+    val durationSeconds by streamViewModel.durationSeconds.collectAsStateWithLifecycle()
+    val isScreenCaptureInterrupted by streamViewModel.isScreenCaptureInterrupted.collectAsStateWithLifecycle()
+    val isMemoryWarningActive by streamViewModel.isMemoryWarningActive.collectAsStateWithLifecycle()
+    val thermalWarning by streamViewModel.thermalWarning.collectAsStateWithLifecycle()
+    val isStudioLoading by studioViewModel.isStudioLoading.collectAsStateWithLifecycle()
+    val bitrateKbps by streamViewModel.bitrateKbps.collectAsStateWithLifecycle()
+    val fps by streamViewModel.fps.collectAsStateWithLifecycle()
+    val micVolume by streamViewModel.micVolume.collectAsStateWithLifecycle()
+    val isMicMuted by streamViewModel.isMicMuted.collectAsStateWithLifecycle()
+    val internalVolume by streamViewModel.internalVolume.collectAsStateWithLifecycle()
+    val isInternalMuted by streamViewModel.isInternalMuted.collectAsStateWithLifecycle()
+
+    LiveStudioScreen(
+        scenes = scenes,
+        selectedSceneId = selectedSceneId,
+        sources = sources,
+        selectedSourceId = selectedSourceId,
+        isLoading = isStudioLoading,
+        streamState = streamState,
+        isBrbActive = isBrbActive,
+        selectedProfile = selectedProfile,
+        canvasDimensions = canvasDimensions,
+        activeCanvasMode = activeCanvasMode,
+        onSelectCanvasMode = { mode -> studioViewModel.switchCanvasMode(mode) },
+        screenScaleMode = screenScaleMode,
+        screenLookSettings = screenLookSettings,
+        onUpdateScreenLook = { look -> studioViewModel.setScreenLookSettings(look) },
+        onResetScreenLook = { studioViewModel.resetScreenLookSettings() },
+        captureWarning = captureWarning,
+        reconnectStatus = reconnectStatus,
+        durationSeconds = durationSeconds,
+        isScreenCaptureInterrupted = isScreenCaptureInterrupted,
+        isMemoryWarningActive = isMemoryWarningActive,
+        thermalWarning = thermalWarning,
+        onResumeScreenCaptureClick = { onRequestScreenCapture {} },
+        onSelectScaleMode = { mode -> studioViewModel.setScreenScaleMode(mode) },
+        onSelectScene = { id -> studioViewModel.selectScene(id) },
+        onSelectSource = { id -> studioViewModel.selectSource(id) },
+        onUpdateSourcePosition = { id, x, y -> studioViewModel.updateSourcePosition(id, x, y) },
+        onUpdateSourceTransform = { id, x, y, w, h, rot -> studioViewModel.updateSourceTransform(id, x, y, w, h, rot) },
+        onUpdateSourceSizePercent = { id, pct -> studioViewModel.updateSourceSizePercent(id, pct) },
+        onUpdateSourceOpacity = { id, op -> studioViewModel.updateSourceOpacity(id, op) },
+        onUpdateSourceLock = { id, lock -> studioViewModel.updateSourceLock(id, lock) },
+        onUpdateSourceConfig = { id, cfg -> studioViewModel.updateSourceConfig(id, cfg) },
+        onMoveSourceZOrder = { id, up -> studioViewModel.moveSourceZOrder(id, up) },
+        onToggleSourceVisibility = { source -> studioViewModel.toggleSourceVisibility(source) },
+        onDeleteSource = { source -> studioViewModel.deleteSource(source) },
+        onClearCanvas = { studioViewModel.clearCurrentSceneSources() },
+        onAddSource = { type, name, cfg -> studioViewModel.addSource(type, name, cfg) },
+        onResetScreenLayout = { studioViewModel.resetScreenSourceLayout() },
+        onToggleBrb = { studioViewModel.toggleBrb() },
+        onRequestScreenCapture = onRequestScreenCapture,
+        onNavigate = onNavigate,
+        bitrateKbps = bitrateKbps,
+        fps = fps,
+        micVolume = micVolume,
+        isMicMuted = isMicMuted,
+        internalVolume = internalVolume,
+        isInternalMuted = isInternalMuted,
+        onSetMicVolume = { vol -> streamViewModel.setMicVolume(vol) },
+        onToggleMicMute = { streamViewModel.setMicMuted(!isMicMuted) },
+        onSetInternalVolume = { vol -> streamViewModel.setInternalVolume(vol) },
+        onToggleInternalMute = { streamViewModel.setInternalMuted(!isInternalMuted) }
+    )
+}

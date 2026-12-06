@@ -1,0 +1,34 @@
+# ZeroLag Live Studio Baseline Profile (HRF)
+# Covers startup, Navigation, Jetpack Compose runtime/UI hot paths, Settings, and Studio compositor.
+
+# App startup & entry points
+Lcom/zerolag/livestudio/ZeroLagApplication;
+HSPLcom/zerolag/livestudio/ZeroLagApplication;->**(**)**
+Lcom/example/MainActivity;
+HSPLcom/example/MainActivity;->**(**)**
+
+# Navigation & Main Screens
+HSPLcom/zerolag/livestudio/ui/navigation/**;->**(**)**
+HSPLcom/zerolag/livestudio/ui/screens/**;->**(**)**
+HSPLcom/zerolag/livestudio/ui/components/**;->**(**)**
+HSPLcom/zerolag/livestudio/ui/theme/**;->**(**)**
+Lcom/zerolag/livestudio/ui/screens/LayerDraft;
+
+# Data models, Preferences & Backup
+HSPLcom/zerolag/livestudio/data/**;->**(**)**
+Lcom/zerolag/livestudio/data/models/**;
+
+# Streaming, Capture & Compositor hot paths
+HSPLcom/zerolag/livestudio/streaming/**;->**(**)**
+HSPLcom/zerolag/livestudio/studio/**;->**(**)**
+HSPLcom/zerolag/livestudio/capture/**;->**(**)**
+HSPLcom/zerolag/livestudio/util/**;->**(**)**
+
+# Jetpack Compose & Navigation hot paths
+HSPLandroidx/compose/runtime/**;->**(**)**
+HSPLandroidx/compose/ui/**;->**(**)**
+HSPLandroidx/compose/foundation/**;->**(**)**
+HSPLandroidx/compose/material3/**;->**(**)**
+HSPLandroidx/compose/animation/**;->**(**)**
+HSPLandroidx/navigation/compose/**;->**(**)**
+HSPLandroidx/lifecycle/compose/**;->**(**)**

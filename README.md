@@ -1,11 +1,18 @@
-<div align="center">
+# Zero Lag Live Studio
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+**Zero Lag Live Studio** is a high-performance Android live-streaming application built with Kotlin, Jetpack Compose, MediaCodec, and a custom RTMP/RTMPS broadcast engine.
 
-  <h1>Built with AI Studio</h2>
+## Features
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+- **Custom RTMP / RTMPS Live Broadcast**: Stream directly to any RTMP or secure RTMPS endpoint with encrypted stream key storage via Android Keystore.
+- **Hardware-Accelerated Surface Encoding**: Direct Surface-input H.264 video encoding via `MediaCodec` with zero CPU YUV/ARGB pixel processing overhead.
+- **MediaProjection Mobile Screen Capture**: Native Android screen capture with aspect-ratio preserving display metrics scaling and letterbox/pillarbox canvas compositing.
+- **Live Audio Mixer**: Dual-channel PCM audio mixing combining microphone input and internal device game/app audio (API 29+) with real-time RMS level meters, mute toggles, and volume sliders.
+- **Dynamic Adaptive Bitrate (ABR)**: Real-time network congestion monitoring with automatic bitrate scaling down to 40% of target and frame dropping to maintain broadcast stability.
+- **Secure Architecture**: AES-256 GCM stream key encryption via Android Keystore without fallback plain Base64 storage, and TLS hostname verification for RTMPS connections.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## Requirements
 
-</div>
+- Android 7.0 (API Level 24) or higher
+- Android 10 (API Level 29) required for internal game/app audio capture
+- Android Studio Ladybug or newer
