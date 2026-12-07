@@ -9,11 +9,8 @@ import com.zerolag.livestudio.data.models.StreamState
 import com.zerolag.livestudio.util.StreamDiagnosticLogger
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.io.IOException
@@ -148,19 +145,15 @@ class RtmpClient(
     private val _reconnectStatus = MutableStateFlow(ReconnectStatus())
     val reconnectStatus: StateFlow<ReconnectStatus> = _reconnectStatus.asStateFlow()
 
-    private val _giveUpNotificationEvent = MutableSharedFlow<String>(extraBufferCapacity = 4)
-    val giveUpNotificationEvent: SharedFlow<String> = _giveUpNotificationEvent.asSharedFlow()
-
     var onBitrateAdjusted: ((Int) -> Unit)? = null
     var onRequestKeyframe: (() -> Unit)? = null
     var onReconnectedClockReset: ((newStreamStartTimeNanos: Long, bufferedOffsetMs: Long) -> Unit)? = null
-    var onReconnectGiveUp: ((reason: String) -> Unit)? = null
     var onPipelineRestartRequired: (() -> Unit)? = null
     var isPausedProvider: () -> Boolean = { false }
 
     var isNetworkAvailableProvider: () -> Boolean = { true }
     var autoReconnectEnabledProvider: () -> Boolean = { true }
-    var maxReconnectMinutesProvider: () -> Int = { 15 }
+    var maxReconnectMinutesProvider: () -> Int = { 0 }
     internal var jitterMillisProvider: () -> Long = { ThreadLocalRandom.current().nextLong(0L, 501L) }
     internal var connectAttemptOverrideForTest: (suspend (rtmpUrl: String, streamKey: String, network: Network?) -> Boolean)? = null
     internal var realSessionBlockOverrideForTest: (suspend () -> Pair<Boolean, String?>)? = null
@@ -665,12 +658,10 @@ class RtmpClient(
             skipNextBackoff = true
             reconnectWakeChannel.trySend(Unit)
         } else if (isNewNetwork && (_streamState.value == StreamState.LIVE || _streamState.value == StreamState.PREPARING)) {
-            if (autoReconnectEnabledProvider()) {
-                Log.i(TAG, "Active network switched while live -> triggering immediate reconnect on new network.")
-                skipNextBackoff = true
-                onConnectionLost("Network switched")
-                reconnectWakeChannel.trySend(Unit)
-            }
+            Log.i(TAG, "Active network switched while live -> triggering immediate reconnect on new network.")
+            skipNextBackoff = true
+            onConnectionLost("Network switched")
+            reconnectWakeChannel.trySend(Unit)
         }
     }
 
@@ -1118,15 +1109,6 @@ class RtmpClient(
     internal fun onConnectionLost(reason: String) {
         if (isManualStop || !hasEverPublished) return
         val safeReason = StreamDiagnosticLogger.sanitize(reason)
-        if (!autoReconnectEnabledProvider()) {
-            Log.w(TAG, "Connection lost ($safeReason) and Auto Reconnect is OFF -> stopping with error.")
-            StreamDiagnosticLogger.logEvent("CONNECTION_LOST", "reason=$safeReason autoReconnect=false")
-            disconnectSocketAndLoopsOnly()
-            _errorMessage.value = safeReason
-            updateDiagnostics(immediate = true) { it.copy(lastServerError = safeReason, lastDisconnectReason = safeReason) }
-            _streamState.value = StreamState.ERROR
-            return
-        }
 
         synchronized(reconnectLock) {
             beginReconnectLocked(reason = safeReason, immediate = false, serverError = safeReason)
@@ -1283,15 +1265,9 @@ class RtmpClient(
                 while (isActive && !isManualStop && isReconnectingLoopActive) {
                     attempt++
                     currentReconnectAttempt = attempt
-                    val maxMinutes = maxReconnectMinutesProvider()
                     val nowElapsedMs = elapsedRealtimeNanosProvider() / 1_000_000L
                     val currentOutageMs = (nowElapsedMs - outageStartElapsedMs).coerceAtLeast(0L)
                     updateDiagnostics(immediate = true) { it.copy(totalDowntimeMs = accumulatedDowntimeMs + currentOutageMs) }
-
-                    if (maxMinutes > 0 && currentOutageMs >= maxMinutes * 60_000L) {
-                        handleReconnectGiveUp(attempt - 1, currentOutageMs)
-                        return@launch
-                    }
 
                     val shouldSkipDelay = skipNextBackoff
                     skipNextBackoff = false
@@ -1301,10 +1277,6 @@ class RtmpClient(
                             val nowCheckMs = elapsedRealtimeNanosProvider() / 1_000_000L
                             val outageSoFarMs = (nowCheckMs - outageStartElapsedMs).coerceAtLeast(0L)
                             updateDiagnostics(immediate = true) { it.copy(totalDowntimeMs = accumulatedDowntimeMs + outageSoFarMs) }
-                            if (maxMinutes > 0 && outageSoFarMs >= maxMinutes * 60_000L) {
-                                handleReconnectGiveUp(attempt - 1, outageSoFarMs)
-                                return@launch
-                            }
                             val nextSec = ((remainingMs + 999L) / 1000L).toInt().coerceAtLeast(1)
                             _reconnectStatus.value = ReconnectStatus(
                                 isReconnecting = true,
@@ -1332,11 +1304,6 @@ class RtmpClient(
                         val offlineNowMs = elapsedRealtimeNanosProvider() / 1_000_000L
                         val offlineOutageMs = (offlineNowMs - outageStartElapsedMs).coerceAtLeast(0L)
                         updateDiagnostics(immediate = true) { it.copy(totalDowntimeMs = accumulatedDowntimeMs + offlineOutageMs) }
-                        val maxWaitMinutes = maxReconnectMinutesProvider()
-                        if (maxWaitMinutes > 0 && offlineOutageMs >= maxWaitMinutes * 60_000L) {
-                            handleReconnectGiveUp(attempt - 1, offlineOutageMs)
-                            return@launch
-                        }
                         _reconnectStatus.value = ReconnectStatus(
                             isReconnecting = true,
                             attempt = attempt,
@@ -1545,36 +1512,6 @@ class RtmpClient(
                 }
             }
         }
-    }
-
-    private fun handleReconnectGiveUp(attempts: Int, currentOutageMs: Long) {
-        val giveUpMsg = "Network did not recover; stream stopped"
-        Log.e(TAG, "Reconnect time limit exceeded after $attempts attempts (${currentOutageMs}ms). Giving up.")
-        accumulatedDowntimeMs += currentOutageMs
-        isReconnectingLoopActive = false
-        isManualStop = true
-        disconnectSocketAndLoopsOnly()
-        synchronized(queueLock) {
-            sendQueue.clear()
-            reconnectBuffer.clear()
-        }
-        updateDiagnostics(immediate = true) {
-            it.copy(
-                totalDowntimeMs = accumulatedDowntimeMs,
-                lastServerError = giveUpMsg
-            )
-        }
-        _reconnectStatus.value = ReconnectStatus(
-            isReconnecting = false,
-            attempt = attempts,
-            nextRetrySeconds = 0,
-            lastDisconnectReason = _reconnectStatus.value.lastDisconnectReason,
-            justReconnectedMessage = null
-        )
-        _errorMessage.value = giveUpMsg
-        _streamState.value = StreamState.ERROR
-        _giveUpNotificationEvent.tryEmit(giveUpMsg)
-        onReconnectGiveUp?.invoke(giveUpMsg)
     }
 
     private fun startRtmpSenderThread(clearQueue: Boolean = true) {

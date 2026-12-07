@@ -31,15 +31,11 @@ import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Science
-import androidx.compose.material.icons.rounded.ScreenLockPortrait
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.WifiFind
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -84,13 +80,6 @@ import com.zerolag.livestudio.util.OemBackgroundSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private val MAX_RECONNECT_OPTIONS = listOf(
-    5 to "5 min",
-    15 to "15 min",
-    30 to "30 min",
-    0 to "Unlimited"
-)
 
 private val VIDEO_BITRATE_MODE_OPTIONS = listOf(
     StudioPreferences.VIDEO_BITRATE_MODE_CBR to "CBR (recommended)",
@@ -261,22 +250,6 @@ fun GeneralSettingsScreen(
 
                 item(key = "pause_screen") {
                     PauseScreenCard()
-                }
-
-                item(key = "auto_reconnect") {
-                    AutoReconnectSettingItem()
-                }
-
-                item(key = "max_reconnect_time") {
-                    MaxReconnectTimeCard()
-                }
-
-                item(key = "keep_screen_on") {
-                    KeepScreenOnSettingItem()
-                }
-
-                item(key = "resume_after_crash") {
-                    ResumeAfterCrashSettingItem()
                 }
 
                 item(key = "battery_optimization") {
@@ -976,29 +949,6 @@ private fun SafeVideoModeSettingItem() {
     )
 }
 
-@Composable
-private fun AutoReconnectSettingItem() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val studioPrefs = remember(context) { StudioPreferences(context) }
-    val autoReconnectEnabled by studioPrefs.autoReconnectEnabled.collectAsStateWithLifecycle(
-        initialValue = studioPrefs.isAutoReconnectEnabledSync()
-    )
-
-    SettingSwitchCard(
-        title = "Auto Reconnect",
-        subtitle = "Reconnect automatically if network connection drops",
-        icon = Icons.Rounded.WifiFind,
-        checked = autoReconnectEnabled,
-        onCheckedChange = { enabled ->
-            scope.launch {
-                studioPrefs.setAutoReconnectEnabled(enabled)
-            }
-        },
-        modifier = Modifier.testTag("auto_reconnect_switch_card")
-    )
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VideoBitrateModeCard() {
@@ -1085,149 +1035,6 @@ private fun VideoBitrateModeCard() {
             }
         }
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun MaxReconnectTimeCard() {
-    val colors = KuTheme.colors
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val studioPrefs = remember(context) { StudioPreferences(context) }
-    val maxReconnectMinutes by studioPrefs.maxReconnectMinutes.collectAsStateWithLifecycle(
-        initialValue = studioPrefs.getMaxReconnectMinutesSync()
-    )
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
-            .testTag("max_reconnect_time_card"),
-        colors = CardDefaults.cardColors(containerColor = colors.surface),
-        shape = RoundedCornerShape(16.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Timer, contentDescription = "Max reconnect time", tint = colors.primary, modifier = Modifier.size(22.dp))
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Text("Max Reconnect Time", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Text(
-                            text = if (maxReconnectMinutes <= 0) "Keep retrying until connection returns" else "Stop reconnecting after selected timeout",
-                            color = colors.textMuted,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                MAX_RECONNECT_OPTIONS.forEach { (minutes, label) ->
-                    key(minutes) {
-                        val selected = maxReconnectMinutes == minutes
-                        FilterChip(
-                            selected = selected,
-                            onClick = {
-                                scope.launch { studioPrefs.setMaxReconnectMinutes(minutes) }
-                            },
-                            label = {
-                                Text(
-                                    text = label,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = colors.primary,
-                                selectedLabelColor = Color.White
-                            ),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("max_reconnect_option_$minutes")
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun KeepScreenOnSettingItem() {
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val scope = rememberCoroutineScope()
-    val studioPrefs = remember(context) { StudioPreferences(context) }
-    val keepScreenOnWhileLive by studioPrefs.keepScreenOnWhileLive.collectAsStateWithLifecycle(
-        initialValue = studioPrefs.isKeepScreenOnWhileLiveSync()
-    )
-    var hasOverlayPermission by remember(context) { mutableStateOf(canDrawOverlaysCompat(context)) }
-
-    DisposableEffect(lifecycleOwner, context) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                hasOverlayPermission = canDrawOverlaysCompat(context)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    SettingSwitchCard(
-        title = "Keep Screen On",
-        subtitle = if (keepScreenOnWhileLive && !hasOverlayPermission) {
-            "Requires overlay permission to stay awake"
-        } else {
-            "Prevent screen sleep during live stream"
-        },
-        icon = Icons.Rounded.ScreenLockPortrait,
-        checked = keepScreenOnWhileLive,
-        onCheckedChange = { enabled ->
-            scope.launch {
-                studioPrefs.setKeepScreenOnWhileLive(enabled)
-                LiveStreamService.refreshKeepScreenOnOverlay(context)
-            }
-        },
-        modifier = Modifier.testTag("keep_screen_on_switch_card")
-    )
-}
-
-@Composable
-private fun ResumeAfterCrashSettingItem() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val studioPrefs = remember(context) { StudioPreferences(context) }
-    val resumeAfterCrash by studioPrefs.resumeAfterCrash.collectAsStateWithLifecycle(
-        initialValue = studioPrefs.isResumeAfterCrashEnabledSync()
-    )
-
-    SettingSwitchCard(
-        title = "Resume After Crash",
-        subtitle = "Offer 1-tap resume after unexpected stop",
-        icon = Icons.Rounded.Restore,
-        checked = resumeAfterCrash,
-        onCheckedChange = { enabled ->
-            scope.launch {
-                studioPrefs.setResumeAfterCrash(enabled)
-            }
-        },
-        modifier = Modifier.testTag("resume_after_crash_switch_card")
-    )
 }
 
 @Composable

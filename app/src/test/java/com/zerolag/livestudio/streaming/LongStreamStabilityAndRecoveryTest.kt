@@ -335,7 +335,7 @@ class LongStreamStabilityAndRecoveryTest {
     }
 
     @Test
-    fun studioPreferences_stressModeAndCrashResumeTogglesPersist() = runBlocking {
+    fun studioPreferences_stressModeAndAlwaysOnRecoveryPreferencesPersist() = runBlocking {
         val prefs = StudioPreferences(context)
         prefs.setDebugStressMode(true)
         assertTrue(prefs.isDebugStressModeEnabledSync())
@@ -343,12 +343,12 @@ class LongStreamStabilityAndRecoveryTest {
         assertFalse(prefs.isDebugStressModeEnabledSync())
 
         prefs.setKeepScreenOnWhileLive(false)
-        assertFalse(prefs.isKeepScreenOnWhileLiveSync())
+        assertTrue(prefs.isKeepScreenOnWhileLiveSync())
         prefs.setKeepScreenOnWhileLive(true)
         assertTrue(prefs.isKeepScreenOnWhileLiveSync())
 
         prefs.setResumeAfterCrash(false)
-        assertFalse(prefs.isResumeAfterCrashEnabledSync())
+        assertTrue(prefs.isResumeAfterCrashEnabledSync())
         prefs.setResumeAfterCrash(true)
         assertTrue(prefs.isResumeAfterCrashEnabledSync())
     }

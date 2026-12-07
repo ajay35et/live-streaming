@@ -167,8 +167,6 @@ class BackupManagerTest {
         studioPrefs.setDualMicEnabled(true)
         studioPrefs.setSafeVideoMode(true)
         studioPrefs.setScreenScaleMode(ScreenScaleMode.CROP)
-        studioPrefs.setMaxReconnectMinutes(30)
-        studioPrefs.setAutoReconnectEnabled(false)
         studioPrefs.setPauseScreenScaleMode(ScreenScaleMode.FIT)
         studioPrefs.setRemoteLiveViewEnabled(true)
         studioPrefs.setRemoteStopAllowed(true)
@@ -296,15 +294,39 @@ class BackupManagerTest {
         assertEquals(160, targetProfile.audioBitrateKbps)
         assertEquals(48000, targetProfile.audioSampleRateHz)
 
-        // Verify StudioPreferences restored WITHOUT overwriting remote key or port
+        // Verify StudioPreferences restored WITHOUT overwriting remote key or port, and always-on prefs stay active
         assertTrue(studioPrefs.isDualMicEnabledSync())
         assertTrue(studioPrefs.isSafeVideoModeSync())
         assertEquals(ScreenScaleMode.CROP, studioPrefs.getScreenScaleModeSync())
-        assertEquals(30, studioPrefs.getMaxReconnectMinutesSync())
-        assertFalse(studioPrefs.isAutoReconnectEnabledSync())
+        assertEquals(0, studioPrefs.getMaxReconnectMinutesSync())
+        assertTrue(studioPrefs.isAutoReconnectEnabledSync())
+        assertTrue(studioPrefs.isKeepScreenOnWhileLiveSync())
+        assertTrue(studioPrefs.isResumeAfterCrashEnabledSync())
         assertEquals(ScreenScaleMode.FIT, studioPrefs.getPauseScreenScaleModeSync())
         assertEquals("keep_target_remote_key", studioPrefs.getRemoteLiveViewKeySync())
         assertEquals(8087, studioPrefs.getRemotePortSync())
+
+        // Legacy backup containing disabled flags for the 4 always-on options must be ignored cleanly
+        val legacyRoot = JSONObject(exportResult.jsonString)
+        legacyRoot.getJSONObject("appSettings").apply {
+            put("autoReconnectEnabled", false)
+            put("maxReconnectMinutes", 5)
+            put("keepScreenOnWhileLive", false)
+            put("resumeAfterCrash", false)
+        }
+        val legacyParsed = BackupManager.parseAndValidateBackup(legacyRoot.toString())
+        BackupManager.importBackup(
+            context = context,
+            parsedBackup = legacyParsed,
+            mode = BackupImportMode.REPLACE_ALL,
+            database = targetDb,
+            studioPrefs = studioPrefs,
+            applyToRuntimeEngine = false
+        )
+        assertTrue(studioPrefs.isAutoReconnectEnabledSync())
+        assertEquals(0, studioPrefs.getMaxReconnectMinutesSync())
+        assertTrue(studioPrefs.isKeepScreenOnWhileLiveSync())
+        assertTrue(studioPrefs.isResumeAfterCrashEnabledSync())
     }
 
     @Test

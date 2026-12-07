@@ -81,23 +81,30 @@ class AutoReconnectAndNetworkResilienceTest {
     }
 
     @Test
-    fun autoReconnectOff_entersErrorImmediatelyWithoutLoop() {
+    fun autoReconnect_alwaysStartsReconnectLoopWithoutStoppingOnConnectionLost(): Unit = runBlocking {
         val elapsedNs = AtomicLong(1_000_000_000L)
         val attempts = AtomicInteger(0)
-        val client = RtmpClient { elapsedNs.get() }
+        val client = RtmpClient { elapsedNs.get() }.apply {
+            jitterMillisProvider = { 0L }
+        }
         client.autoReconnectEnabledProvider = { false }
         client.connectAttemptOverrideForTest = { _, _, _ ->
-            attempts.incrementAndGet()
-            true
+            attempts.incrementAndGet() >= 1
         }
         client.markPublishedForTest()
 
         client.onConnectionLost("Socket EOF")
 
-        assertEquals(StreamState.ERROR, client.streamState.value)
-        assertFalse(client.reconnectStatus.value.isReconnecting)
-        assertEquals(0, attempts.get())
+        assertEquals(StreamState.RECONNECTING, client.streamState.value)
+        assertTrue(client.reconnectStatus.value.isReconnecting)
         assertEquals("Socket EOF", client.diagnostics.value.lastDisconnectReason)
+        withTimeout(3000L) {
+            while (client.streamState.value != StreamState.LIVE) {
+                delay(25L)
+            }
+        }
+        assertTrue(attempts.get() >= 1)
+        client.stopPublishing()
     }
 
     @Test
@@ -237,52 +244,37 @@ class AutoReconnectAndNetworkResilienceTest {
     }
 
     @Test
-    fun maxReconnectTimeExceeded_emitsGiveUpNotificationAndStops(): Unit = runBlocking {
+    fun reconnectLoop_retriesUnlimitedPastLegacyTimeoutUntilManualStop(): Unit = runBlocking {
         val elapsedNs = AtomicLong(1_000_000_000L)
+        val attempts = AtomicInteger(0)
         val client = RtmpClient { elapsedNs.get() }.apply {
             jitterMillisProvider = { 0L }
         }
         client.autoReconnectEnabledProvider = { true }
         client.maxReconnectMinutesProvider = { 5 }
         client.markPublishedForTest()
-        client.connectAttemptOverrideForTest = { _, _, _ -> false }
-
-        var giveUpCalledWith: String? = null
-        client.onReconnectGiveUp = { msg -> giveUpCalledWith = msg }
-
-        val notifications = mutableListOf<String>()
-        val collectJob = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-            client.giveUpNotificationEvent.collect { notifications.add(it) }
+        client.connectAttemptOverrideForTest = { _, _, _ ->
+            attempts.incrementAndGet()
+            false
         }
 
         client.onConnectionLost("Server closed")
         assertEquals(StreamState.RECONNECTING, client.streamState.value)
 
-        // Advance clock past 5 minutes -> reconnect loop gives up immediately on next wake/tick
-        elapsedNs.addAndGet(5 * 60_000_000_000L + 100_000_000L)
-
+        // Advance clock past 60 minutes -> reconnect loop must NOT give up
+        elapsedNs.addAndGet(60 * 60_000_000_000L)
         withTimeout(3000L) {
-            while (giveUpCalledWith == null || notifications.isEmpty()) {
-                delay(20L)
+            while (attempts.get() < 2) {
+                delay(25L)
             }
         }
-        collectJob.cancel()
+        assertEquals(StreamState.RECONNECTING, client.streamState.value)
+        assertTrue(client.reconnectStatus.value.isReconnecting)
 
-        assertEquals("Network did not recover; stream stopped", giveUpCalledWith)
-        assertTrue(notifications.contains("Network did not recover; stream stopped"))
-        assertEquals(StreamState.ERROR, client.streamState.value)
-
-        // Verify LiveStreamService posts this exact text in notification
-        val controller = Robolectric.buildService(LiveStreamService::class.java)
-        val service = controller.create().get()
-        service.showGiveUpAlertNotification(giveUpCalledWith!!)
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val posted = Shadows.shadowOf(nm).allNotifications
-        assertTrue(posted.any {
-            it.extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString() == "Network did not recover; stream stopped"
-        })
-        controller.destroy()
-        Unit
+        // Only manual stop terminates reconnecting
+        client.stopPublishing()
+        assertEquals(StreamState.IDLE, client.streamState.value)
+        assertFalse(client.reconnectStatus.value.isReconnecting)
     }
 
     @Test
@@ -319,20 +311,15 @@ class AutoReconnectAndNetworkResilienceTest {
 
     @Test
     fun settingsDefaultsAndUiStatusInFloatingPanelRemoteHtmlAndDiagnosticsFormatting(): Unit = runBlocking {
-        // 1. Settings defaults & persistence
+        // 1. Always-on defaults & forced persistence
         val prefs = StudioPreferences(context)
-        assertTrue("Auto Reconnect default must be ON", prefs.isAutoReconnectEnabledSync())
-        assertEquals("Max reconnect time default must be 15 min", 15, prefs.getMaxReconnectMinutesSync())
+        assertTrue("Auto Reconnect must always be ON", prefs.isAutoReconnectEnabledSync())
+        assertEquals("Max reconnect time must always be Unlimited (0)", 0, prefs.getMaxReconnectMinutesSync())
 
         prefs.setAutoReconnectEnabled(false)
         prefs.setMaxReconnectMinutes(30)
-        assertFalse(prefs.isAutoReconnectEnabledSync())
-        assertEquals(30, prefs.getMaxReconnectMinutesSync())
-        prefs.setMaxReconnectMinutes(0) // Unlimited
+        assertTrue(prefs.isAutoReconnectEnabledSync())
         assertEquals(0, prefs.getMaxReconnectMinutesSync())
-        // Restore defaults
-        prefs.setAutoReconnectEnabled(true)
-        prefs.setMaxReconnectMinutes(15)
 
         // 2. Downtime formatter
         assertEquals("0s", formatDowntimeMs(0L))

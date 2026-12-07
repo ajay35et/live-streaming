@@ -60,7 +60,6 @@ class LiveStreamService : Service() {
         private const val TAG = "LiveStreamService"
         private const val CHANNEL_ID = "ZeroLagLiveStudioChannel"
         private const val NOTIFICATION_ID = 8801
-        private const val ALERT_NOTIFICATION_ID = 8802
         const val CRASH_ALERT_NOTIFICATION_ID = 8803
 
         const val ACTION_START_STREAM = "ACTION_START_STREAM"
@@ -1458,25 +1457,6 @@ class LiveStreamService : Service() {
             }
         }
         serviceScope.launch {
-            engine.rtmpClient.giveUpNotificationEvent.collect { message ->
-                showGiveUpAlertNotification(message)
-                hasBeenActive = false
-                hasShownOverlayMissingNotification = false
-                hasMarkedLiveSession = false
-                resetDualMicNoticeState()
-                unregisterAudioRecordingMonitor()
-                stopSessionMaintenanceLoop()
-                LiveSessionTracker.clear(applicationContext)
-                releaseLocks()
-                removeKeepScreenOnOverlay()
-                FloatingControlManager.getInstance(applicationContext).dismiss()
-                RemoteControlServer.onStreamLiveChanged(applicationContext, false)
-                clearForegroundReadyState()
-                stopForeground(true)
-                stopSelf()
-            }
-        }
-        serviceScope.launch {
             var wasConnected: Boolean? = null
             DualMicAccessibilityService.isServiceConnected.collect { connected ->
                 val prevConnected = wasConnected
@@ -1622,29 +1602,6 @@ class LiveStreamService : Service() {
             manager.notify(NOTIFICATION_ID, buildNotification(text))
         } catch (e: Exception) {
             Log.w(TAG, "Failed to update notification: ${e.message}")
-        }
-    }
-
-    internal fun showGiveUpAlertNotification(message: String) {
-        try {
-            val pendingIntent = PendingIntent.getActivity(
-                this,
-                10,
-                Intent(this, MainActivity::class.java),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-            val alertNotification = NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle("KU LIVE")
-                .setContentText(message)
-                .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentIntent(pendingIntent)
-                .setAutoCancel(true)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .build()
-            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.notify(ALERT_NOTIFICATION_ID, alertNotification)
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to show give-up notification: ${e.message}")
         }
     }
 

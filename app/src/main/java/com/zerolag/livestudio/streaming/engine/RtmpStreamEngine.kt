@@ -329,8 +329,8 @@ class RtmpStreamEngine private constructor(private val context: Context) {
                 .onCaptureBlackHoleDetected(diag)
         }
         rtmpClient.isNetworkAvailableProvider = { isNetworkCurrentlyAvailable() }
-        rtmpClient.autoReconnectEnabledProvider = { studioPrefs.isAutoReconnectEnabledSync() }
-        rtmpClient.maxReconnectMinutesProvider = { studioPrefs.getMaxReconnectMinutesSync() }
+        rtmpClient.autoReconnectEnabledProvider = { true }
+        rtmpClient.maxReconnectMinutesProvider = { 0 }
         rtmpClient.isPausedProvider = { _isPaused.value }
         rtmpClient.onRequestKeyframe = { videoEncoder?.requestKeyFrame() }
         rtmpClient.onPipelineRestartRequired = { restartEncodersAfterReconnectFailures() }
@@ -338,11 +338,6 @@ class RtmpStreamEngine private constructor(private val context: Context) {
             val vLast = if (bufferedOffsetMs > 0L) bufferedOffsetMs else -1L
             videoEncoder?.setStreamStartTime(newStartTimeNanos, initialLastPtsMs = vLast)
             audioEncoder?.setStreamStartTime(startTimeNanos = newStartTimeNanos, initialOffsetMs = bufferedOffsetMs)
-        }
-        rtmpClient.onReconnectGiveUp = { _ ->
-            scope.launch {
-                stopStreaming()
-            }
         }
         scope.launch {
             com.example.DualMicAccessibilityService.isServiceConnected.collect { connected ->

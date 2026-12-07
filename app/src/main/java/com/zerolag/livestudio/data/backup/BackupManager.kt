@@ -85,10 +85,6 @@ data class BackupAppSettings(
     val remoteStopAllowed: Boolean,
     val safeVideoMode: Boolean,
     val pauseScreenScaleMode: ScreenScaleMode,
-    val autoReconnectEnabled: Boolean,
-    val maxReconnectMinutes: Int,
-    val keepScreenOnWhileLive: Boolean,
-    val resumeAfterCrash: Boolean,
     val debugStressMode: Boolean,
     val dualMicEnabled: Boolean,
     val verticalScreenScaleMode: ScreenScaleMode = ScreenScaleMode.FIT_BLUR,
@@ -337,10 +333,6 @@ object BackupManager {
                     put("remoteStopAllowed", studioPrefs.isRemoteStopAllowedSync())
                     put("safeVideoMode", studioPrefs.isSafeVideoModeSync())
                     put("pauseScreenScaleMode", studioPrefs.getPauseScreenScaleModeSync().id)
-                    put("autoReconnectEnabled", studioPrefs.isAutoReconnectEnabledSync())
-                    put("maxReconnectMinutes", studioPrefs.getMaxReconnectMinutesSync())
-                    put("keepScreenOnWhileLive", studioPrefs.isKeepScreenOnWhileLiveSync())
-                    put("resumeAfterCrash", studioPrefs.isResumeAfterCrashEnabledSync())
                     put("debugStressMode", studioPrefs.isDebugStressModeEnabledSync())
                     put("dualMicEnabled", studioPrefs.isDualMicEnabledSync())
                     val landscapeLook = studioPrefs.getScreenLookSettingsForCanvasSync(CanvasMode.LANDSCAPE)
@@ -597,12 +589,6 @@ object BackupManager {
                 remoteStopAllowed = s.optBoolean("remoteStopAllowed", false),
                 safeVideoMode = s.optBoolean("safeVideoMode", false),
                 pauseScreenScaleMode = pauseScale,
-                autoReconnectEnabled = s.optBoolean("autoReconnectEnabled", true),
-                maxReconnectMinutes = s.optInt("maxReconnectMinutes", 15).let {
-                    if (it in listOf(0, 5, 15, 30)) it else 15
-                },
-                keepScreenOnWhileLive = s.optBoolean("keepScreenOnWhileLive", true),
-                resumeAfterCrash = s.optBoolean("resumeAfterCrash", true),
                 debugStressMode = s.optBoolean("debugStressMode", false),
                 dualMicEnabled = s.optBoolean("dualMicEnabled", false),
                 verticalScreenScaleMode = verticalScale,
@@ -771,10 +757,6 @@ object BackupManager {
             studioPrefs.setRemoteStopAllowed(settings.remoteStopAllowed)
             studioPrefs.setSafeVideoMode(settings.safeVideoMode)
             studioPrefs.setPauseScreenScaleMode(settings.pauseScreenScaleMode)
-            studioPrefs.setAutoReconnectEnabled(settings.autoReconnectEnabled)
-            studioPrefs.setMaxReconnectMinutes(settings.maxReconnectMinutes)
-            studioPrefs.setKeepScreenOnWhileLive(settings.keepScreenOnWhileLive)
-            studioPrefs.setResumeAfterCrash(settings.resumeAfterCrash)
             studioPrefs.setDebugStressMode(settings.debugStressMode)
             studioPrefs.setDualMicEnabled(settings.dualMicEnabled)
             studioPrefs.setScreenLookSettingsForCanvas(CanvasMode.LANDSCAPE, settings.landscapeScreenLook)

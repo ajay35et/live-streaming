@@ -119,21 +119,13 @@ class StudioPreferences(private val context: Context) {
         if (parsed == ScreenScaleMode.FIT || parsed == ScreenScaleMode.CROP) parsed else ScreenScaleMode.CROP
     }
 
-    val autoReconnectEnabled: Flow<Boolean> = context.studioDataStore.data.map { prefs ->
-        prefs[KEY_AUTO_RECONNECT_ENABLED] ?: isAutoReconnectEnabledSync()
-    }
+    val autoReconnectEnabled: Flow<Boolean> = context.studioDataStore.data.map { true }
 
-    val maxReconnectMinutes: Flow<Int> = context.studioDataStore.data.map { prefs ->
-        prefs[KEY_MAX_RECONNECT_MINUTES] ?: getMaxReconnectMinutesSync()
-    }
+    val maxReconnectMinutes: Flow<Int> = context.studioDataStore.data.map { 0 }
 
-    val keepScreenOnWhileLive: Flow<Boolean> = context.studioDataStore.data.map { prefs ->
-        prefs[KEY_KEEP_SCREEN_ON_WHILE_LIVE] ?: isKeepScreenOnWhileLiveSync()
-    }
+    val keepScreenOnWhileLive: Flow<Boolean> = context.studioDataStore.data.map { true }
 
-    val resumeAfterCrash: Flow<Boolean> = context.studioDataStore.data.map { prefs ->
-        prefs[KEY_RESUME_AFTER_CRASH] ?: isResumeAfterCrashEnabledSync()
-    }
+    val resumeAfterCrash: Flow<Boolean> = context.studioDataStore.data.map { true }
 
     val debugStressMode: Flow<Boolean> = context.studioDataStore.data.map { prefs ->
         prefs[KEY_DEBUG_STRESS_MODE] ?: isDebugStressModeEnabledSync()
@@ -405,25 +397,13 @@ class StudioPreferences(private val context: Context) {
         return if (parsed == ScreenScaleMode.FIT || parsed == ScreenScaleMode.CROP) parsed else ScreenScaleMode.CROP
     }
 
-    fun isAutoReconnectEnabledSync(): Boolean {
-        return context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
-            .getBoolean("auto_reconnect_enabled", true)
-    }
+    fun isAutoReconnectEnabledSync(): Boolean = true
 
-    fun getMaxReconnectMinutesSync(): Int {
-        return context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
-            .getInt("max_reconnect_minutes", 15)
-    }
+    fun getMaxReconnectMinutesSync(): Int = 0
 
-    fun isKeepScreenOnWhileLiveSync(): Boolean {
-        return context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
-            .getBoolean("keep_screen_on_while_live", true)
-    }
+    fun isKeepScreenOnWhileLiveSync(): Boolean = true
 
-    fun isResumeAfterCrashEnabledSync(): Boolean {
-        return context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
-            .getBoolean("resume_after_crash", true)
-    }
+    fun isResumeAfterCrashEnabledSync(): Boolean = true
 
     fun isDebugStressModeEnabledSync(): Boolean {
         return context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
@@ -626,36 +606,35 @@ class StudioPreferences(private val context: Context) {
         }
     }
 
-    suspend fun setAutoReconnectEnabled(enabled: Boolean) {
+    suspend fun setAutoReconnectEnabled(@Suppress("UNUSED_PARAMETER") enabled: Boolean) {
         context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
-            .edit().putBoolean("auto_reconnect_enabled", enabled).commit()
+            .edit().putBoolean("auto_reconnect_enabled", true).commit()
         context.studioDataStore.edit { prefs ->
-            prefs[KEY_AUTO_RECONNECT_ENABLED] = enabled
+            prefs[KEY_AUTO_RECONNECT_ENABLED] = true
         }
     }
 
-    suspend fun setMaxReconnectMinutes(minutes: Int) {
-        val sanitized = if (minutes in listOf(0, 5, 15, 30)) minutes else 15
+    suspend fun setMaxReconnectMinutes(@Suppress("UNUSED_PARAMETER") minutes: Int) {
         context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
-            .edit().putInt("max_reconnect_minutes", sanitized).commit()
+            .edit().putInt("max_reconnect_minutes", 0).commit()
         context.studioDataStore.edit { prefs ->
-            prefs[KEY_MAX_RECONNECT_MINUTES] = sanitized
+            prefs[KEY_MAX_RECONNECT_MINUTES] = 0
         }
     }
 
-    suspend fun setKeepScreenOnWhileLive(enabled: Boolean) {
+    suspend fun setKeepScreenOnWhileLive(@Suppress("UNUSED_PARAMETER") enabled: Boolean) {
         context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
-            .edit().putBoolean("keep_screen_on_while_live", enabled).commit()
+            .edit().putBoolean("keep_screen_on_while_live", true).commit()
         context.studioDataStore.edit { prefs ->
-            prefs[KEY_KEEP_SCREEN_ON_WHILE_LIVE] = enabled
+            prefs[KEY_KEEP_SCREEN_ON_WHILE_LIVE] = true
         }
     }
 
-    suspend fun setResumeAfterCrash(enabled: Boolean) {
+    suspend fun setResumeAfterCrash(@Suppress("UNUSED_PARAMETER") enabled: Boolean) {
         context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
-            .edit().putBoolean("resume_after_crash", enabled).commit()
+            .edit().putBoolean("resume_after_crash", true).commit()
         context.studioDataStore.edit { prefs ->
-            prefs[KEY_RESUME_AFTER_CRASH] = enabled
+            prefs[KEY_RESUME_AFTER_CRASH] = true
         }
     }
 
