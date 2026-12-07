@@ -180,8 +180,8 @@ class BackupManagerTest {
 
         assertTrue(exportResult.cacheFile.exists())
         assertTrue(
-            "Filename must match ZeroLag_Backup_YYYYMMDD_HHmm.zlbackup, was ${exportResult.fileName}",
-            exportResult.fileName.matches(Regex("ZeroLag_Backup_\\d{8}_\\d{4}\\.zlbackup"))
+            "Filename must match KU_LIVE_Backup_YYYYMMDD_HHmm.zlbackup, was ${exportResult.fileName}",
+            exportResult.fileName.matches(Regex("KU_LIVE_Backup_\\d{8}_\\d{4}\\.zlbackup"))
         )
         assertEquals(2, exportResult.sceneCount)
         assertEquals(6, exportResult.sourceCount)

@@ -1,4 +1,4 @@
-# ProGuard / R8 Rules for Zero Lag Live Studio
+# ProGuard / R8 Rules for KU LIVE
 
 # Room Database
 -keep class * extends androidx.room.RoomDatabase

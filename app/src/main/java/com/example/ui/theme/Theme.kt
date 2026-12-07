@@ -138,21 +138,6 @@ fun KuLiveTheme(
     }
 }
 
-@Composable
-fun ZeroLagLiveStudioTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    amoledBlack: Boolean = false,
-    isStreamLive: Boolean = false,
-    content: @Composable () -> Unit
-) {
-    KuLiveTheme(
-        themeMode = if (darkTheme) KuThemeMode.DARK else KuThemeMode.LIGHT,
-        amoledBlack = amoledBlack,
-        isStreamLive = isStreamLive,
-        content = content
-    )
-}
-
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()

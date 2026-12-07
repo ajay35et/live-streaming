@@ -149,7 +149,7 @@ class TelemetryThrottlingAndUiTest {
     }
 
     @Test
-    fun `baseline-prof txt exists with Compose and ZeroLag Live Studio rules`() {
+    fun `baseline-prof txt exists with Compose and KU LIVE rules`() {
         val candidates = listOf(
             File("src/main/baseline-prof.txt"),
             File("app/src/main/baseline-prof.txt")

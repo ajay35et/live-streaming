@@ -35,7 +35,6 @@ import com.example.ui.theme.KuLightBackground
 import com.example.ui.theme.KuLiveTheme
 import com.example.ui.theme.KuTheme
 import com.example.ui.theme.KuThemeMode
-import com.example.ui.theme.ZeroLagLiveStudioTheme
 import com.zerolag.livestudio.data.models.SceneEntity
 import com.zerolag.livestudio.data.models.SourceEntity
 import com.zerolag.livestudio.data.models.SourceType
@@ -89,7 +88,7 @@ class StudioUiPolishAndSkeletonTest {
         )
 
         composeRule.setContent {
-            ZeroLagLiveStudioTheme {
+            KuLiveTheme {
                 LiveStudioScreen(
                     scenes = listOf(scene),
                     selectedSceneId = 1L,
@@ -126,7 +125,7 @@ class StudioUiPolishAndSkeletonTest {
     fun homeDashboardScreen_showsSkeletonWhileLoading_andRealUiWhenLoaded() {
         var loading by mutableStateOf(true)
         composeRule.setContent {
-            ZeroLagLiveStudioTheme {
+            KuLiveTheme {
                 HomeDashboardScreen(
                     streamState = StreamState.IDLE,
                     selectedProfile = null,
@@ -149,7 +148,7 @@ class StudioUiPolishAndSkeletonTest {
     fun liveStudioScreen_showsSkeletonWhileLoading_andRealUiWhenLoaded() {
         var loading by mutableStateOf(true)
         composeRule.setContent {
-            ZeroLagLiveStudioTheme {
+            KuLiveTheme {
                 LiveStudioScreen(
                     scenes = emptyList(),
                     selectedSceneId = null,
@@ -176,7 +175,7 @@ class StudioUiPolishAndSkeletonTest {
     fun generalSettingsScreen_showsSkeletonWhileLoading_andEnglishSettingsWhenLoaded() {
         var loading by mutableStateOf(true)
         composeRule.setContent {
-            ZeroLagLiveStudioTheme {
+            KuLiveTheme {
                 GeneralSettingsScreen(
                     isLoading = loading,
                     onNavigate = {}
@@ -370,7 +369,7 @@ class StudioUiPolishAndSkeletonTest {
     @Test
     fun splashScreen_displaysStartupSkeletonWithoutLoadingText() {
         composeRule.setContent {
-            ZeroLagLiveStudioTheme {
+            KuLiveTheme {
                 SplashScreen(onSplashFinished = {})
             }
         }

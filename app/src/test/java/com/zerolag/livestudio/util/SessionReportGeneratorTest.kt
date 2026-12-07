@@ -9,7 +9,7 @@ import android.os.Looper
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.core.app.ApplicationProvider
-import com.example.ui.theme.ZeroLagLiveStudioTheme
+import com.example.ui.theme.KuLiveTheme
 import com.zerolag.livestudio.data.models.StreamState
 import com.zerolag.livestudio.ui.components.SupportReportCard
 import com.zerolag.livestudio.ui.screens.GeneralSettingsScreen
@@ -118,7 +118,7 @@ class SessionReportGeneratorTest {
         val reportTime = t0 + 155_000L
         val generated = SessionReportGenerator.buildReport(context, nowMs = reportTime)
         val expectedStamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date(reportTime))
-        assertEquals("KULIVE_Report_${expectedStamp}.txt", generated.fileName)
+        assertEquals("KU_LIVE_Report_${expectedStamp}.txt", generated.fileName)
 
         val text = generated.fullText
         // Section headers present in order
@@ -191,7 +191,7 @@ class SessionReportGeneratorTest {
 
         // File written and share intent points to FileProvider text/plain URI
         val file = SessionReportGenerator.writeReportFile(context, nowMs = reportTime)
-        assertEquals("KULIVE_Report_${expectedStamp}.txt", file.name)
+        assertEquals("KU_LIVE_Report_${expectedStamp}.txt", file.name)
         assertTrue(file.exists() && file.readText().contains("=== KU LIVE SESSION REPORT ==="))
 
         val shareIntent = SessionReportGenerator.buildShareReportIntent(context, nowMs = reportTime)
@@ -300,7 +300,7 @@ class SessionReportGeneratorTest {
         StreamDiagnosticLogger.logEvent("STREAM_START", "profile=720p")
 
         composeRule.setContent {
-            ZeroLagLiveStudioTheme {
+            KuLiveTheme {
                 GeneralSettingsScreen(isLoading = false, onNavigate = {})
             }
         }
@@ -326,7 +326,7 @@ class SessionReportGeneratorTest {
         File(reportsDir, "crash_12345.txt").writeText("Crash entry")
 
         composeRule.setContent {
-            ZeroLagLiveStudioTheme {
+            KuLiveTheme {
                 SupportReportCard()
             }
         }
@@ -344,7 +344,7 @@ class SessionReportGeneratorTest {
         assertTrue(clipText.contains("A) SUMMARY"))
         assertTrue(clipText.contains("Breadcrumb sample"))
 
-        // Share report triggers Android chooser intent with KULIVE_Report_*.txt
+        // Share report triggers Android chooser intent with KU_LIVE_Report_*.txt
         composeRule.onNodeWithTag("share_report_button").performClick()
         composeRule.waitForIdle()
         composeRule.waitUntil(timeoutMillis = 3_000L) {

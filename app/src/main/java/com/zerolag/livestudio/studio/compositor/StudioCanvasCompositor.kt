@@ -65,7 +65,7 @@ class StudioCanvasCompositor(private val context: Context) {
             val isCropMode: Boolean = false,
             val cropOffsetX: Float = 0.5f,
             val cameraShape: CameraShape = CameraShape.RECTANGULAR,
-            val text: String = "ZERO LAG LIVE STUDIO",
+            val text: String = "KU LIVE",
             val textColor: Int = Color.WHITE,
             val bgColor: Int = Color.parseColor("#8B5CF6"),
             val fontSizeSp: Int = 20,
@@ -73,7 +73,7 @@ class StudioCanvasCompositor(private val context: Context) {
             val videoUri: String = "",
             val gifUri: String = "",
             val mediaFileName: String = "",
-            val bannerTitle: String = "ZERO LAG LIVE STUDIO",
+            val bannerTitle: String = "KU LIVE",
             val bannerSubtitle: String = "Mobile Broadcast Studio"
         )
 
@@ -220,7 +220,7 @@ class StudioCanvasCompositor(private val context: Context) {
                 isCropMode = isCropMode,
                 cropOffsetX = cropOffsetX,
                 cameraShape = cameraShape,
-                text = json.optString("text", "ZERO LAG LIVE STUDIO"),
+                text = json.optString("text", "KU LIVE"),
                 textColor = parseColorSafe(json.optString("color", "#FFFFFF"), Color.WHITE),
                 bgColor = parseColorSafe(json.optString("bgColor", "#8B5CF6"), Color.parseColor("#8B5CF6")),
                 fontSizeSp = json.optInt("fontSize", 20).coerceIn(8, 120),
@@ -228,7 +228,7 @@ class StudioCanvasCompositor(private val context: Context) {
                 videoUri = json.optString("videoUri", ""),
                 gifUri = json.optString("gifUri").takeIf { it.isNotEmpty() } ?: json.optString("imageUri", ""),
                 mediaFileName = json.optString("mediaFileName", ""),
-                bannerTitle = json.optString("title", "ZERO LAG LIVE STUDIO"),
+                bannerTitle = json.optString("title", "KU LIVE"),
                 bannerSubtitle = json.optString("subtitle", "Mobile Broadcast Studio")
             )
         } catch (_: Exception) {

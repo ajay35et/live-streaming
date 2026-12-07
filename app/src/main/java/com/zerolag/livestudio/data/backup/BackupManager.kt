@@ -132,7 +132,7 @@ class BackupValidationException(message: String, cause: Throwable? = null) : Ill
 object BackupManager {
     private const val TAG = "BackupManager"
     const val BACKUP_VERSION = 1
-    const val BACKUP_FILE_PREFIX = "ZeroLag_Backup_"
+    const val BACKUP_FILE_PREFIX = "KU_LIVE_Backup_"
     const val BACKUP_FILE_EXTENSION = ".zlbackup"
     private const val CACHE_DIR_NAME = "backup_exports"
 

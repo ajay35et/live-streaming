@@ -1,4 +1,4 @@
-# ZeroLag Live Studio Baseline Profile (HRF)
+# KU LIVE Baseline Profile (HRF)
 # Covers startup, Navigation, Jetpack Compose runtime/UI hot paths, Settings, and Studio compositor.
 
 # App startup & entry points

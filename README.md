@@ -1,6 +1,6 @@
-# Zero Lag Live Studio
+# KU LIVE
 
-**Zero Lag Live Studio** is a high-performance Android live-streaming application built with Kotlin, Jetpack Compose, MediaCodec, and a custom RTMP/RTMPS broadcast engine.
+**KU LIVE** is a high-performance Android live-streaming application built with Kotlin, Jetpack Compose, MediaCodec, and a custom RTMP/RTMPS broadcast engine.
 
 ## Features
 

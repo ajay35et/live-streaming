@@ -25,7 +25,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.core.app.ApplicationProvider
 import com.example.DualMicAccessibilityService
 import com.example.R
-import com.example.ui.theme.ZeroLagLiveStudioTheme
+import com.example.ui.theme.KuLiveTheme
 import com.zerolag.livestudio.data.models.StreamState
 import com.zerolag.livestudio.data.preferences.StudioPreferences
 import com.zerolag.livestudio.streaming.encoder.AudioEncoder
@@ -224,7 +224,7 @@ class DualMicAccessibilityTest {
     @Test
     fun dualMicCard_showsGuideDialogWhenDisabledAndTestMicBar() {
         composeRule.setContent {
-            ZeroLagLiveStudioTheme {
+            KuLiveTheme {
                 Box(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     DualMicCard()
                 }
@@ -263,7 +263,7 @@ class DualMicAccessibilityTest {
         DualMicAccessibilityService.setServiceConnectedForTest(true)
 
         composeRule.setContent {
-            ZeroLagLiveStudioTheme {
+            KuLiveTheme {
                 DualMicCard()
             }
         }
@@ -285,7 +285,7 @@ class DualMicAccessibilityTest {
         DualMicAccessibilityService.setServiceConnectedForTest(false)
 
         composeRule.setContent {
-            ZeroLagLiveStudioTheme {
+            KuLiveTheme {
                 LivePreviewScreen(
                     streamState = StreamState.LIVE,
                     bitrateKbps = 4500,
@@ -714,7 +714,7 @@ class DualMicAccessibilityTest {
         DualMicAccessibilityService.setServiceConnectedForTest(false)
 
         composeRule.setContent {
-            ZeroLagLiveStudioTheme {
+            KuLiveTheme {
                 DualMicCard()
             }
         }
@@ -1022,7 +1022,7 @@ class DualMicAccessibilityTest {
     @Test
     fun generalSettingsScreen_displaysKeepDualMicAliveRow_nextToBatteryOptimization() {
         composeRule.setContent {
-            ZeroLagLiveStudioTheme {
+            KuLiveTheme {
                 GeneralSettingsScreen(
                     isLoading = false,
                     onNavigate = {}
@@ -1054,7 +1054,7 @@ class DualMicAccessibilityTest {
         streamStateFlow.value = StreamState.LIVE
 
         composeRule.setContent {
-            ZeroLagLiveStudioTheme {
+            KuLiveTheme {
                 Box(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     DualMicCard()
                 }

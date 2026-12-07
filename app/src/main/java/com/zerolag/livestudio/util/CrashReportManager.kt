@@ -598,7 +598,7 @@ object CrashReportManager {
             } catch (_: Throwable) {}
         }
 
-        val zipFile = File(exportDir, "crash_report_bundle_${System.currentTimeMillis()}.zip")
+        val zipFile = File(exportDir, "KU_LIVE_crash_report_bundle_${System.currentTimeMillis()}.zip")
         return try {
             synchronized(fileLock) {
                 ZipOutputStream(BufferedOutputStream(FileOutputStream(zipFile))).use { zos ->

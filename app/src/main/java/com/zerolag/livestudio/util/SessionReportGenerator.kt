@@ -17,11 +17,11 @@ import java.util.Locale
 /**
  * Combines StreamDiagnosticLogger (events & 45-min 5s health samples), CrashReportManager
  * (last JVM/native/ANR/exit crash report), and breadcrumbs into one human-readable
- * Session Report file: KULIVE_Report_YYYYMMDD_HHmm.txt.
+ * Session Report file: KU_LIVE_Report_YYYYMMDD_HHmm.txt.
  */
 object SessionReportGenerator {
 
-    private const val REPORT_FILE_PREFIX = "KULIVE_Report_"
+    private const val REPORT_FILE_PREFIX = "KU_LIVE_Report_"
     private const val LOW_FREE_MEM_THRESHOLD_MB = 150L
     private const val HOT_BATTERY_TEMP_C = 42.0
     internal const val MAX_REPORT_BYTES = 300 * 1024
@@ -1151,7 +1151,7 @@ object SessionReportGenerator {
         val exportDir = File(appCtx.cacheDir, CrashReportManager.CRASH_EXPORTS_DIR_NAME)
         if (!exportDir.exists()) exportDir.mkdirs()
 
-        // Keep cache tidy by removing older generated KULIVE_Report_*.txt files
+        // Keep cache tidy by removing older generated KU_LIVE_Report_*.txt files
         exportDir.listFiles()?.forEach { child ->
             if (child.isFile && child.name.startsWith(REPORT_FILE_PREFIX) && child.name.endsWith(".txt")) {
                 runCatching { child.delete() }
