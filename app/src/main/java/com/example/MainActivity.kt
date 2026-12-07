@@ -29,12 +29,14 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_REACQUIRE_SCREEN_CAPTURE = "EXTRA_REACQUIRE_SCREEN_CAPTURE"
         const val EXTRA_RESUME_CRASHED_STREAM = "EXTRA_RESUME_CRASHED_STREAM"
+        const val EXTRA_OPEN_HOME_FOR_UPDATE = "EXTRA_OPEN_HOME_FOR_UPDATE"
     }
 
     private var onConsentGrantedCallback: (() -> Unit)? = null
     private var onConsentDeniedCallback: (() -> Unit)? = null
     private var reacquireScreenCaptureTrigger by mutableIntStateOf(0)
     private var resumeCrashedStreamTrigger by mutableIntStateOf(0)
+    private var openHomeForUpdateTrigger by mutableIntStateOf(0)
 
     private fun handleIntentExtras(intent: Intent?) {
         if (intent == null) return
@@ -45,6 +47,10 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra(EXTRA_RESUME_CRASHED_STREAM, false)) {
             intent.removeExtra(EXTRA_RESUME_CRASHED_STREAM)
             resumeCrashedStreamTrigger++
+        }
+        if (intent.getBooleanExtra(EXTRA_OPEN_HOME_FOR_UPDATE, false)) {
+            intent.removeExtra(EXTRA_OPEN_HOME_FOR_UPDATE)
+            openHomeForUpdateTrigger++
         }
     }
 
@@ -138,6 +144,7 @@ class MainActivity : ComponentActivity() {
                 AppNavigation(
                     reacquireScreenCaptureTrigger = reacquireScreenCaptureTrigger,
                     resumeCrashedStreamTrigger = resumeCrashedStreamTrigger,
+                    openHomeForUpdateTrigger = openHomeForUpdateTrigger,
                     onRequestScreenCapture = { onConsentGranted, onConsentDenied ->
                         onConsentGrantedCallback = onConsentGranted
                         onConsentDeniedCallback = onConsentDenied
