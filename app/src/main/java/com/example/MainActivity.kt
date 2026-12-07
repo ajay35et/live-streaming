@@ -62,7 +62,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        com.zerolag.livestudio.update.UpdateManager.getInstance(this).continuePendingInstall(this)
+        com.zerolag.livestudio.update.AppUpdateManager.getInstance(this).continuePendingInstall(this)
     }
 
     override fun onStop() {

@@ -90,6 +90,25 @@ class AppUpdateManager private constructor(context: Context) {
 
     private var downloadJob: Job? = null
 
+    fun checkNow(
+        isStreamActive: Boolean =
+            com.zerolag.livestudio.streaming.engine.RtmpStreamEngine
+                .getExistingInstanceOrNull()?.isSessionLive() == true
+    ) {
+        checkForUpdatesAsync(fromBackground = false, isStreamActive = isStreamActive)
+    }
+
+    fun continuePendingInstall(
+        context: Context = appContext,
+        isStreamActive: Boolean =
+            com.zerolag.livestudio.streaming.engine.RtmpStreamEngine
+                .getExistingInstanceOrNull()?.isSessionLive() == true
+    ) {
+        if (!isStreamActive && _pendingInstallAfterPermission.value && canInstallPackages(context)) {
+            launchInstallIfAllowed(context, isStreamActive = false)
+        }
+    }
+
     fun checkForUpdatesAsync(fromBackground: Boolean = false, isStreamActive: Boolean = false) {
         scope.launch {
             checkForUpdates(fromBackground = fromBackground, isStreamActive = isStreamActive)

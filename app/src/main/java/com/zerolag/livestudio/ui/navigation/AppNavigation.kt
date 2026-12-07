@@ -190,9 +190,10 @@ fun AppNavigation(
 
     LaunchedEffect(openHomeForUpdateTrigger) {
         if (openHomeForUpdateTrigger > 0) {
-            if (navController.currentDestination?.route != "home") {
+            if (!latestIsStreamActive && navController.currentDestination?.route != "home") {
+                val onSplash = navController.currentDestination?.route == "splash"
                 navController.navigate("home") {
-                    popUpTo(navController.graph.startDestinationId) { inclusive = false }
+                    popUpTo(navController.graph.startDestinationId) { inclusive = onSplash }
                     launchSingleTop = true
                 }
             }

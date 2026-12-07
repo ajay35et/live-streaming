@@ -10,6 +10,6 @@
         name="backup_exports"
         path="backup_exports/" />
     <cache-path
-        name="updates"
-        path="updates/" />
+        name="app_updates"
+        path="app_updates/" />
 </paths>
