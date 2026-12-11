@@ -1052,10 +1052,33 @@ object SessionReportGenerator {
             }.trimEnd()
         )
 
+        val audioSummary = AudioGlitchLogger.getReportSummary(maxRecent = 20)
+        val audioEventsBody = sanitizeAll(
+            buildString {
+                appendLine("Audio events total: ${audioSummary.totalEvents}")
+                if (audioSummary.countsByType.isEmpty()) {
+                    appendLine("Counts by event type: (none)")
+                } else {
+                    val countsStr = audioSummary.countsByType.entries
+                        .joinToString(", ") { "${it.key}=${it.value}" }
+                    appendLine("Counts by event type: $countsStr")
+                }
+                appendLine("Recent events (last 20):")
+                if (audioSummary.recentEvents.isEmpty()) {
+                    appendLine("(none)")
+                } else {
+                    for (line in audioSummary.recentEvents) {
+                        appendLine(line)
+                    }
+                }
+            }.trimEnd()
+        )
+
         val fullReport = assembleBoundedReport(
             coreSectionsText = coreSectionsText,
             crashSectionBody = crashSectionBody,
             breadcrumbsBody = breadcrumbsBody,
+            audioEventsBody = audioEventsBody,
             maxBytes = MAX_REPORT_BYTES
         )
 
@@ -1071,27 +1094,36 @@ object SessionReportGenerator {
         coreSectionsText: String,
         crashSectionBody: String,
         breadcrumbsBody: String,
+        audioEventsBody: String,
         maxBytes: Int
     ): String {
+        val eHeader = "\n\nE) LAST CRASH REPORT\n"
+        val fHeader = "\n\nF) RECENT BREADCRUMBS\n"
+        val gHeader = "\n\nG) AUDIO EVENTS\n"
         val fullUnbounded = buildString {
             append(coreSectionsText)
-            append("\n\nE) LAST CRASH REPORT\n")
+            append(eHeader)
             append(crashSectionBody)
-            append("\n\nF) RECENT BREADCRUMBS\n")
+            append(fHeader)
             append(breadcrumbsBody)
+            append(gHeader)
+            append(audioEventsBody)
         }
         if (fullUnbounded.toByteArray(Charsets.UTF_8).size <= maxBytes) {
             return fullUnbounded
         }
 
-        // Preserve A..D (including every D HEALTH SAMPLES line) intact; trim F tail first, then E tail.
-        val eHeader = "\n\nE) LAST CRASH REPORT\n"
-        val fHeader = "\n\nF) RECENT BREADCRUMBS\n"
+        // Preserve A..D (including every D HEALTH SAMPLES line) and G AUDIO EVENTS intact; trim F tail first, then E tail.
         val truncSuffix = "\n...(truncated to fit 300KB limit)"
 
         val coreBytes = coreSectionsText.toByteArray(Charsets.UTF_8).size
-        val headersBytes = (eHeader + fHeader).toByteArray(Charsets.UTF_8).size
-        val budgetForEF = (maxBytes - coreBytes - headersBytes).coerceAtLeast(0)
+        val gHeaderBytes = gHeader.toByteArray(Charsets.UTF_8).size
+        val efHeadersBytes = (eHeader + fHeader).toByteArray(Charsets.UTF_8).size
+        val maxAudioBudget = (maxBytes - coreBytes - gHeaderBytes - efHeadersBytes - 128).coerceAtLeast(0)
+        val finalG = truncateUtf8TailWithMarker(audioEventsBody, maxAudioBudget, truncSuffix)
+        val gBytes = finalG.toByteArray(Charsets.UTF_8).size + gHeaderBytes
+
+        val budgetForEF = (maxBytes - coreBytes - efHeadersBytes - gBytes).coerceAtLeast(0)
 
         val crashBytes = crashSectionBody.toByteArray(Charsets.UTF_8).size
         val (finalE, finalF) = if (crashBytes + 64 <= budgetForEF) {
@@ -1110,6 +1142,8 @@ object SessionReportGenerator {
             append(finalE)
             append(fHeader)
             append(finalF)
+            append(gHeader)
+            append(finalG)
         }
     }
 
@@ -1188,12 +1222,14 @@ object SessionReportGenerator {
         return CrashReportManager.getCrashReportFiles(context).isNotEmpty() ||
             CrashReportManager.readCrashLog(context).isNotBlank() ||
             CrashReportManager.getBreadcrumbsSnapshot().isNotEmpty() ||
-            StreamDiagnosticLogger.getEntriesSnapshot().isNotEmpty()
+            StreamDiagnosticLogger.getEntriesSnapshot().isNotEmpty() ||
+            AudioGlitchLogger.hasEntries()
     }
 
     fun clearAllReports(context: Context) {
         CrashReportManager.clearCrashLog(context)
         CrashReportManager.clearBreadcrumbs()
         StreamDiagnosticLogger.clear()
+        AudioGlitchLogger.clear()
     }
 }

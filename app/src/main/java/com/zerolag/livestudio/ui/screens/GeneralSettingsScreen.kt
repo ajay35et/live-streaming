@@ -59,6 +59,7 @@ import com.example.R
 import com.example.ui.theme.KuTheme
 import com.example.ui.theme.KuThemeMode
 import com.zerolag.livestudio.data.models.CanvasMode
+import com.zerolag.livestudio.data.models.EchoCancellationMode
 import com.zerolag.livestudio.data.models.ScreenScaleMode
 import com.zerolag.livestudio.data.models.StreamState
 import com.zerolag.livestudio.data.preferences.StudioPreferences
@@ -223,6 +224,14 @@ fun GeneralSettingsScreen(
 
                 item(key = "dual_mic") {
                     DualMicCard()
+                }
+
+                item(key = "echo_cancellation") {
+                    EchoCancellationSettingCard()
+                }
+
+                item(key = "audio_glitch_log") {
+                    AudioGlitchLogSettingItem()
                 }
 
                 // Advanced Section
@@ -1037,6 +1046,108 @@ private fun VideoBitrateModeCard() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EchoCancellationSettingCard() {
+    val colors = KuTheme.colors
+    val context = LocalContext.current
+    val studioPrefs = remember(context) { StudioPreferences(context) }
+    val echoMode by studioPrefs.echoCancellationMode.collectAsStateWithLifecycle(
+        initialValue = studioPrefs.getEchoCancellationModeSync()
+    )
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .testTag("echo_cancellation_card"),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.GraphicEq,
+                    contentDescription = "Echo Cancellation",
+                    tint = colors.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Echo Cancellation",
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    Text(
+                        text = "Experimental. Reduces echo of teammates' voice. May slightly affect your voice.",
+                        color = colors.textMuted,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                EchoCancellationMode.entries.forEach { mode ->
+                    key(mode.id) {
+                        val selected = echoMode == mode
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                RtmpStreamEngine.getInstance(context).setEchoCancellationMode(mode)
+                            },
+                            label = {
+                                Text(
+                                    text = mode.label,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = colors.primary,
+                                selectedLabelColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("echo_cancellation_option_${mode.id.lowercase()}")
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioGlitchLogSettingItem() {
+    val context = LocalContext.current
+    val studioPrefs = remember(context) { StudioPreferences(context) }
+    val enabled by studioPrefs.audioGlitchLogEnabled.collectAsStateWithLifecycle(
+        initialValue = studioPrefs.isAudioGlitchLogEnabledSync()
+    )
+
+    SettingSwitchCard(
+        title = "Audio glitch log",
+        subtitle = "Records echo, double sound and voice glitches to help find problems.",
+        icon = Icons.Rounded.BugReport,
+        checked = enabled,
+        onCheckedChange = { next ->
+            RtmpStreamEngine.getInstance(context).setAudioGlitchLogEnabled(next)
+        },
+        modifier = Modifier.testTag("audio_glitch_log_switch_card"),
+        switchModifier = Modifier.testTag("audio_glitch_log_switch")
+    )
+}
+
 @Composable
 private fun BatteryOptimizationCard() {
     val colors = KuTheme.colors
@@ -1328,7 +1439,8 @@ fun SettingSwitchCard(
     icon: ImageVector,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    switchModifier: Modifier = Modifier
 ) {
     val colors = KuTheme.colors
     Row(
@@ -1348,12 +1460,15 @@ fun SettingSwitchCard(
             Text(
                 text = subtitle,
                 color = colors.textMuted,
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                fontSize = 11.sp
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Spacer(modifier = Modifier.width(8.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = switchModifier
+        )
     }
 }
 

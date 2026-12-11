@@ -35,6 +35,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.DualMicAccessibilityService
 import com.example.ui.theme.KuTheme
+import com.zerolag.livestudio.data.models.AudioEffectAttachStatus
+import com.zerolag.livestudio.data.models.EchoCancellationMode
 import com.zerolag.livestudio.data.models.StreamState
 import com.zerolag.livestudio.data.preferences.StudioPreferences
 import com.zerolag.livestudio.streaming.engine.RtmpStreamEngine
@@ -57,7 +59,10 @@ internal fun formatDualMicDiagnosticsText(
     otherAppMicSilenced: Boolean = false,
     currentMicSource: String = "MIC",
     recoveryAttempts: Int = 0,
-    usedVoiceRecognitionFallback: Boolean = false
+    usedVoiceRecognitionFallback: Boolean = false,
+    echoCancellationMode: EchoCancellationMode = EchoCancellationMode.OFF,
+    aecStatus: AudioEffectAttachStatus = AudioEffectAttachStatus.NOT_AVAILABLE,
+    nsStatus: AudioEffectAttachStatus = AudioEffectAttachStatus.NOT_AVAILABLE
 ): String {
     fun yesNo(v: Boolean) = if (v) "yes" else "no"
     return buildString {
@@ -66,7 +71,8 @@ internal fun formatDualMicDiagnosticsText(
         appendLine("Our mic silenced: ${yesNo(ourMicSilenced)}")
         appendLine("Other app mic: ${otherAppMicSource ?: "None"} (silenced: ${yesNo(otherAppMicSilenced)})")
         appendLine("Mic source in use: $currentMicSource")
-        append("Recovery attempts: $recoveryAttempts (VOICE_RECOGNITION fallback: ${yesNo(usedVoiceRecognitionFallback)})")
+        appendLine("Recovery attempts: $recoveryAttempts (VOICE_RECOGNITION fallback: ${yesNo(usedVoiceRecognitionFallback)})")
+        append("Echo cancellation: ${echoCancellationMode.label}, AEC: ${aecStatus.label}, NS: ${nsStatus.label}")
     }
 }
 
@@ -551,7 +557,10 @@ fun DualMicCard(
                         otherAppMicSilenced = dualMicDiagnostics.otherAppMicSilenced,
                         currentMicSource = dualMicDiagnostics.currentMicSource,
                         recoveryAttempts = dualMicDiagnostics.recoveryAttempts,
-                        usedVoiceRecognitionFallback = dualMicDiagnostics.usedVoiceRecognitionFallback
+                        usedVoiceRecognitionFallback = dualMicDiagnostics.usedVoiceRecognitionFallback,
+                        echoCancellationMode = dualMicDiagnostics.echoCancellationMode,
+                        aecStatus = dualMicDiagnostics.aecStatus,
+                        nsStatus = dualMicDiagnostics.nsStatus
                     )
                     try {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -698,6 +707,12 @@ private fun DualMicDiagnosticsSection(
             fontSize = 11.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = "Echo cancellation: ${diagnostics.echoCancellationMode.label}, AEC: ${diagnostics.aecStatus.label}, NS: ${diagnostics.nsStatus.label}",
+            color = colors.textMuted,
+            fontSize = 11.sp,
+            modifier = Modifier.testTag("dual_mic_echo_diagnostics_text")
         )
     }
 }

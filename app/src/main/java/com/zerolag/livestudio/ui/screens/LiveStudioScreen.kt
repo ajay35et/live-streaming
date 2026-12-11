@@ -1786,18 +1786,18 @@ fun LiveStudioScreen(
                                         modifier = Modifier.width(42.dp)
                                     )
                                     Slider(
-                                        value = if (isMicMuted) 0f else micVolume.coerceIn(0f, 1f),
+                                        value = if (isMicMuted) 0f else micVolume.coerceIn(0f, 3f),
                                         onValueChange = onSetMicVolume,
-                                        valueRange = 0f..1f,
+                                        valueRange = 0f..3f,
                                         modifier = Modifier
                                             .weight(1f)
                                             .testTag("studio_mic_slider")
                                     )
                                     Text(
-                                        text = if (isMicMuted) "0%" else "${(micVolume.coerceIn(0f, 1f) * 100).toInt()}%",
+                                        text = if (isMicMuted) "0%" else "${(micVolume.coerceIn(0f, 3f) * 100).toInt()}%",
                                         color = colors.textMuted,
                                         style = KuMonoMetricStyle.copy(fontSize = 11.sp),
-                                        modifier = Modifier.width(38.dp)
+                                        modifier = Modifier.width(46.dp)
                                     )
                                 }
 

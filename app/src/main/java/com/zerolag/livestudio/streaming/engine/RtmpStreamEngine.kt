@@ -16,7 +16,9 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import com.example.BuildConfig
+import com.zerolag.livestudio.data.models.AudioEffectAttachStatus
 import com.zerolag.livestudio.data.models.CanvasMode
+import com.zerolag.livestudio.data.models.EchoCancellationMode
 import com.zerolag.livestudio.data.models.ScreenLookSettings
 import com.zerolag.livestudio.data.models.ScreenScaleMode
 import com.zerolag.livestudio.data.models.SourceEntity
@@ -30,6 +32,7 @@ import com.zerolag.livestudio.streaming.encoder.AudioEncoder
 import com.zerolag.livestudio.streaming.encoder.VideoEncoder
 import com.zerolag.livestudio.streaming.rtmp.RtmpClient
 import com.zerolag.livestudio.studio.compositor.StudioCanvasCompositor
+import com.zerolag.livestudio.util.AudioGlitchLogger
 import com.zerolag.livestudio.util.CrashReportManager
 import com.zerolag.livestudio.util.LiveSessionTracker
 import com.zerolag.livestudio.util.MemoryWatchdog
@@ -197,7 +200,10 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         val otherAppMicSilenced: Boolean = false,
         val currentMicSource: String = "MIC",
         val recoveryAttempts: Int = 0,
-        val usedVoiceRecognitionFallback: Boolean = false
+        val usedVoiceRecognitionFallback: Boolean = false,
+        val echoCancellationMode: EchoCancellationMode = EchoCancellationMode.OFF,
+        val aecStatus: AudioEffectAttachStatus = AudioEffectAttachStatus.NOT_AVAILABLE,
+        val nsStatus: AudioEffectAttachStatus = AudioEffectAttachStatus.NOT_AVAILABLE
     )
 
     private val _goLiveRequested = MutableStateFlow(false)
@@ -213,7 +219,9 @@ class RtmpStreamEngine private constructor(private val context: Context) {
     private var lastObservedDualMicConnected: Boolean =
         com.example.DualMicAccessibilityService.isServiceConnected.value
 
-    private val _dualMicDiagnostics = MutableStateFlow(DualMicDiagnostics())
+    private val _dualMicDiagnostics = MutableStateFlow(
+        DualMicDiagnostics(echoCancellationMode = studioPrefs.getEchoCancellationModeSync())
+    )
     val dualMicDiagnostics: StateFlow<DualMicDiagnostics> = _dualMicDiagnostics.asStateFlow()
 
     val overlayDiagnostics: StudioCanvasCompositor.OverlayCaptureDiagnostics
@@ -245,6 +253,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
     private var debugStressJob: Job? = null
     private var progressWatchdogJob: Job? = null
     private var diagnosticLogJob: Job? = null
+    private var audioGlitchMonitorJob: Job? = null
     private var resumeVerifyJob: Job? = null
     private var resumeBitrateRampJob: Job? = null
     private var wifiRestoreJob: Job? = null
@@ -308,6 +317,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
 
     private var micLevelJob: Job? = null
     private var internalAudioLevelJob: Job? = null
+    private var audioEffectStatusJob: Job? = null
 
     fun onTrimMemory(level: Int) {
         memoryWatchdog.onTrimMemory(level)
@@ -328,6 +338,8 @@ class RtmpStreamEngine private constructor(private val context: Context) {
                 .getInstance(context)
                 .onCaptureBlackHoleDetected(diag)
         }
+        AudioGlitchLogger.isEnabled = studioPrefs.isAudioGlitchLogEnabledSync()
+        syncAudioGlitchLoggerContext()
         rtmpClient.isNetworkAvailableProvider = { isNetworkCurrentlyAvailable() }
         rtmpClient.autoReconnectEnabledProvider = { true }
         rtmpClient.maxReconnectMinutesProvider = { 0 }
@@ -382,10 +394,70 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         )
     }
 
+    private fun buildDualMicStateLabel(): String {
+        val enabled = studioPrefs.isDualMicEnabledSync()
+        if (!enabled) return "OFF"
+        val connected = com.example.DualMicAccessibilityService.isServiceConnected.value
+        return if (connected) "ON(connected)" else "ON(disconnected)"
+    }
+
+    private fun syncAudioGlitchLoggerContext() {
+        val ae = audioEncoder
+        val diag = _dualMicDiagnostics.value
+        AudioGlitchLogger.updateContext(
+            micSource = getMicAudioSourceName(),
+            echoMode = studioPrefs.getEchoCancellationModeSync(),
+            aecStatus = ae?.aecStatus?.value ?: diag.aecStatus,
+            nsStatus = ae?.nsStatus?.value ?: diag.nsStatus,
+            micVolumePercent = (_micVolume.value * 100f).roundToInt().coerceIn(0, 300),
+            internalVolumePercent = (_internalVolume.value * 100f).roundToInt().coerceIn(0, 100),
+            audioRoute = AudioGlitchLogger.resolveAudioRoute(context),
+            dualMicState = buildDualMicStateLabel()
+        )
+    }
+
+    fun setEchoCancellationMode(mode: EchoCancellationMode) {
+        studioPrefs.saveEchoCancellationModeSync(mode)
+        scope.launch(Dispatchers.IO) {
+            studioPrefs.setEchoCancellationMode(mode)
+        }
+        val ae = audioEncoder
+        ae?.setEchoCancellationMode(mode)
+        _dualMicDiagnostics.value = _dualMicDiagnostics.value.copy(
+            echoCancellationMode = mode,
+            aecStatus = if (!mode.usesAndroidEffects) AudioEffectAttachStatus.NOT_AVAILABLE else _dualMicDiagnostics.value.aecStatus,
+            nsStatus = if (!mode.usesAndroidEffects) AudioEffectAttachStatus.NOT_AVAILABLE else _dualMicDiagnostics.value.nsStatus
+        )
+        syncAudioGlitchLoggerContext()
+        if (isSessionLive() && ae != null) {
+            val useDual = studioPrefs.isDualMicEnabledSync() &&
+                com.example.DualMicAccessibilityService.isServiceConnected.value
+            scheduleDebouncedMicRecreate(
+                reason = "echo_cancellation_${mode.id}",
+                useDualMicSources = useDual
+            )
+        }
+    }
+
+    fun setAudioGlitchLogEnabled(enabled: Boolean) {
+        AudioGlitchLogger.isEnabled = enabled
+        studioPrefs.saveAudioGlitchLogEnabledSync(enabled)
+        scope.launch(Dispatchers.IO) {
+            studioPrefs.setAudioGlitchLogEnabled(enabled)
+        }
+        if (enabled && isSessionLive()) {
+            startAudioGlitchMonitorJob()
+        } else if (!enabled) {
+            audioGlitchMonitorJob?.cancel()
+            audioGlitchMonitorJob = null
+        }
+    }
+
     fun setMicVolume(vol: Float) {
-        val clamped = vol.coerceIn(0f, 1f)
+        val clamped = vol.coerceIn(0f, 3f)
         _micVolume.value = clamped
         audioEncoder?.setMicVolume(clamped)
+        AudioGlitchLogger.updateContext(micVolumePercent = (clamped * 100f).roundToInt().coerceIn(0, 300))
         studioPrefs.saveMicVolumeSync(clamped)
         scope.launch(Dispatchers.IO) {
             studioPrefs.setMicVolume(clamped)
@@ -407,6 +479,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         val clamped = vol.coerceIn(0f, 1f)
         _internalVolume.value = clamped
         audioEncoder?.setInternalVolume(clamped)
+        AudioGlitchLogger.updateContext(internalVolumePercent = (clamped * 100f).roundToInt().coerceIn(0, 100))
         videoPlayerManager.updateInternalAudio(clamped, _isInternalMuted.value)
         studioPrefs.saveInternalVolumeSync(clamped)
         scope.launch(Dispatchers.IO) {
@@ -1179,11 +1252,20 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         dualMicActive: Boolean = studioPrefs.isDualMicEnabledSync() &&
             com.example.DualMicAccessibilityService.isServiceConnected.value
     ): Boolean {
-        val recreated = audioEncoder?.recreateMicAudioRecord(audioSource, dualMicActive = dualMicActive) ?: false
+        val ae = audioEncoder ?: return false
+        val prevSource = getMicAudioSourceName()
+        val recreated = ae.recreateMicAudioRecord(audioSource, dualMicActive = dualMicActive)
         if (recreated) {
+            val newSource = getMicAudioSourceName()
             _dualMicDiagnostics.value = _dualMicDiagnostics.value.copy(
-                currentMicSource = getMicAudioSourceName()
+                currentMicSource = newSource,
+                echoCancellationMode = ae.getEchoCancellationMode(),
+                aecStatus = ae.aecStatus.value,
+                nsStatus = ae.nsStatus.value
             )
+            syncAudioGlitchLoggerContext()
+            val eventType = if (newSource != prevSource) "MIC_SOURCE_CHANGED" else "MIC_RECREATED"
+            AudioGlitchLogger.logEvent(eventType, "prev=$prevSource new=$newSource")
         }
         return recreated
     }
@@ -1230,6 +1312,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
     internal fun performMicOnlyRecreateNow(reason: String, useDualMicSources: Boolean): Int? {
         val ae = audioEncoder ?: return null
         if (!isSessionLive()) return null
+        val prevSource = getMicAudioSourceName()
         val sources = if (useDualMicSources) {
             ae.buildMicSourcePriorityOrder(
                 useDualMicSourceOrder = true,
@@ -1244,11 +1327,19 @@ class RtmpStreamEngine private constructor(private val context: Context) {
                 markWorkingMicSourceForSession(chosen)
             }
             val sourceName = com.zerolag.livestudio.streaming.service.LiveStreamService.audioSourceToName(chosen)
-            _dualMicDiagnostics.value = _dualMicDiagnostics.value.copy(currentMicSource = sourceName)
+            _dualMicDiagnostics.value = _dualMicDiagnostics.value.copy(
+                currentMicSource = sourceName,
+                echoCancellationMode = ae.getEchoCancellationMode(),
+                aecStatus = ae.aecStatus.value,
+                nsStatus = ae.nsStatus.value
+            )
+            syncAudioGlitchLoggerContext()
             StreamDiagnosticLogger.logEvent(
                 "MIC_RECREATED",
                 "reason=$reason source=$sourceName"
             )
+            val glitchType = if (sourceName != prevSource) "MIC_SOURCE_CHANGED" else "MIC_RECREATED"
+            AudioGlitchLogger.logEvent(glitchType, "reason=$reason prev=$prevSource source=$sourceName")
             Log.i(TAG, "Dual Mic hot-refreshed mic AudioRecord (reason=$reason, source=$sourceName)")
         }
         return chosen
@@ -1658,6 +1749,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
             com.zerolag.livestudio.streaming.service.LiveStreamService.ensureForegroundStartedAndAwait(context, timeoutMs = 1_500L)
         }
 
+        val echoMode = studioPrefs.getEchoCancellationModeSync()
         val createdAudio = AudioEncoder(
             sampleRateHz = profile.audioSampleRateHz,
             channelCount = 2,
@@ -1665,6 +1757,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
             rtmpClient = rtmpClient,
             mediaProjection = mediaProjection
         ).apply {
+            setEchoCancellationMode(echoMode)
             setMicVolume(_micVolume.value)
             setMicMuted(_isMicMuted.value)
             setInternalVolume(_internalVolume.value)
@@ -1672,6 +1765,8 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         }
         audioEncoder = createdAudio
         attachAudioLevelCollectors(createdAudio)
+        AudioGlitchLogger.isEnabled = studioPrefs.isAudioGlitchLogEnabledSync()
+        AudioGlitchLogger.resetSessionTransientCounters()
 
         val dualMicActive = studioPrefs.isDualMicEnabledSync() &&
             com.example.DualMicAccessibilityService.isServiceConnected.value
@@ -1684,7 +1779,13 @@ class RtmpStreamEngine private constructor(private val context: Context) {
             cleanupFailedStart()
             return false
         }
-        _dualMicDiagnostics.value = _dualMicDiagnostics.value.copy(currentMicSource = getMicAudioSourceName())
+        _dualMicDiagnostics.value = _dualMicDiagnostics.value.copy(
+            currentMicSource = getMicAudioSourceName(),
+            echoCancellationMode = echoMode,
+            aecStatus = createdAudio.aecStatus.value,
+            nsStatus = createdAudio.nsStatus.value
+        )
+        syncAudioGlitchLoggerContext()
         rtmpClient.setAudioEncoderStatus(true)
         browserLayerManager.updateInternalAudio(
             isInternalMuted = _isInternalMuted.value,
@@ -1861,6 +1962,22 @@ class RtmpStreamEngine private constructor(private val context: Context) {
                 }
             }
         }
+        audioEffectStatusJob?.cancel()
+        audioEffectStatusJob = scope.launch(Dispatchers.Default) {
+            kotlinx.coroutines.flow.combine(encoder.aecStatus, encoder.nsStatus) { aec, ns -> aec to ns }
+                .collect { (aec, ns) ->
+                    _dualMicDiagnostics.value = _dualMicDiagnostics.value.copy(
+                        echoCancellationMode = encoder.getEchoCancellationMode(),
+                        aecStatus = aec,
+                        nsStatus = ns
+                    )
+                    AudioGlitchLogger.updateContext(
+                        echoMode = encoder.getEchoCancellationMode(),
+                        aecStatus = aec,
+                        nsStatus = ns
+                    )
+                }
+        }
     }
 
     internal fun setVideoEncoderForTest(encoder: VideoEncoder?) {
@@ -2023,6 +2140,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
                 audioEncoder?.stop()
             } catch (_: Exception) {}
 
+            val echoMode = studioPrefs.getEchoCancellationModeSync()
             val newAudio = AudioEncoder(
                 sampleRateHz = sampleRate,
                 channelCount = channels,
@@ -2030,6 +2148,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
                 rtmpClient = rtmpClient,
                 mediaProjection = mediaProjection
             ).apply {
+                setEchoCancellationMode(echoMode)
                 setMicVolume(_micVolume.value)
                 setMicMuted(_isMicMuted.value)
                 setInternalVolume(_internalVolume.value)
@@ -2044,7 +2163,13 @@ class RtmpStreamEngine private constructor(private val context: Context) {
             audioEncoder = newAudio
             attachAudioLevelCollectors(newAudio)
             if (aStarted) {
-                _dualMicDiagnostics.value = _dualMicDiagnostics.value.copy(currentMicSource = getMicAudioSourceName())
+                _dualMicDiagnostics.value = _dualMicDiagnostics.value.copy(
+                    currentMicSource = getMicAudioSourceName(),
+                    echoCancellationMode = echoMode,
+                    aecStatus = newAudio.aecStatus.value,
+                    nsStatus = newAudio.nsStatus.value
+                )
+                syncAudioGlitchLoggerContext()
                 val startNs = if (currentStreamStartTimeNanos > 0L) {
                     currentStreamStartTimeNanos
                 } else {
@@ -2234,6 +2359,27 @@ class RtmpStreamEngine private constructor(private val context: Context) {
                 }
             }
         }
+        if (AudioGlitchLogger.isEnabled) {
+            startAudioGlitchMonitorJob()
+        }
+    }
+
+    private fun startAudioGlitchMonitorJob() {
+        audioGlitchMonitorJob?.cancel()
+        if (!AudioGlitchLogger.isEnabled) return
+        audioGlitchMonitorJob = scope.launch(Dispatchers.Default) {
+            while (isActive && isSessionLive() && AudioGlitchLogger.isEnabled) {
+                delay(1_000L)
+                if (!isActive || !isSessionLive() || !AudioGlitchLogger.isEnabled) break
+                syncAudioGlitchLoggerContext()
+                AudioGlitchLogger.runPeriodicBackgroundCheck(
+                    isLiveUnpaused = !_isPaused.value,
+                    isMicMuted = _isMicMuted.value,
+                    isInternalMuted = _isInternalMuted.value,
+                    hasInternalCapture = audioEncoder?.isInternalAudioCaptureActive() == true
+                )
+            }
+        }
     }
 
     private fun stopLongStreamMonitors() {
@@ -2245,6 +2391,8 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         progressWatchdogJob = null
         diagnosticLogJob?.cancel()
         diagnosticLogJob = null
+        audioGlitchMonitorJob?.cancel()
+        audioGlitchMonitorJob = null
         resumeVerifyJob?.cancel()
         resumeVerifyJob = null
         resumeBitrateRampJob?.cancel()
@@ -2285,6 +2433,8 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         micLevelJob = null
         internalAudioLevelJob?.cancel()
         internalAudioLevelJob = null
+        audioEffectStatusJob?.cancel()
+        audioEffectStatusJob = null
         screenCaptureManager.stopScreenCapture()
         compositor.clearScreenFrame()
         compositor.isScreenCaptureInterrupted = false
@@ -2295,7 +2445,9 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         audioEncoder?.stop()
         audioEncoder = null
         sessionWorkingMicSource = null
-        _dualMicDiagnostics.value = DualMicDiagnostics()
+        _dualMicDiagnostics.value = DualMicDiagnostics(
+            echoCancellationMode = studioPrefs.getEchoCancellationModeSync()
+        )
         rtmpClient.onBitrateAdjusted = null
         rtmpClient.setVideoEncoderStatus(false)
         rtmpClient.setAudioEncoderStatus(false)
@@ -2412,6 +2564,8 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         micLevelJob = null
         internalAudioLevelJob?.cancel()
         internalAudioLevelJob = null
+        audioEffectStatusJob?.cancel()
+        audioEffectStatusJob = null
 
         audioEncoder?.stopPublishing()
 
@@ -2429,7 +2583,9 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         audioEncoder?.stop()
         audioEncoder = null
         sessionWorkingMicSource = null
-        _dualMicDiagnostics.value = DualMicDiagnostics()
+        _dualMicDiagnostics.value = DualMicDiagnostics(
+            echoCancellationMode = studioPrefs.getEchoCancellationModeSync()
+        )
 
         rtmpClient.onBitrateAdjusted = null
         rtmpClient.stopPublishingAndAwait()

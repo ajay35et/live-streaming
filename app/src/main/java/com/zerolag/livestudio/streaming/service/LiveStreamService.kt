@@ -33,6 +33,7 @@ import com.zerolag.livestudio.data.models.StreamState
 import com.zerolag.livestudio.data.preferences.StudioPreferences
 import com.zerolag.livestudio.data.repository.StudioRepository
 import com.zerolag.livestudio.streaming.engine.RtmpStreamEngine
+import com.zerolag.livestudio.util.AudioGlitchLogger
 import com.zerolag.livestudio.util.CrashReportManager
 import com.zerolag.livestudio.util.LiveSessionTracker
 import com.zerolag.livestudio.util.StreamDiagnosticLogger
@@ -592,6 +593,7 @@ class LiveStreamService : Service() {
                 if (lastKnownOurMicSilenced) {
                     CrashReportManager.recordBreadcrumb("DualMic", "Our mic is no longer silenced")
                     StreamDiagnosticLogger.logEvent("MIC_RECOVERED", "Mic is active again")
+                    AudioGlitchLogger.logEvent("MIC_RECOVERED", "Mic is active again")
                 }
                 lastKnownOurMicSilenced = false
                 micRecoveryExhausted = false
@@ -605,10 +607,12 @@ class LiveStreamService : Service() {
         }
 
         if (!lastKnownOurMicSilenced && isStreamLive) {
+            val details = "otherAppMic=${otherAppSource ?: "None"} otherAppSilenced=$otherAppSilenced"
             StreamDiagnosticLogger.logEvent(
                 "MIC_SILENCED",
-                "otherAppMic=${otherAppSource ?: "None"} otherAppSilenced=$otherAppSilenced"
+                details
             )
+            AudioGlitchLogger.logEvent("MIC_SILENCED", details)
         }
         lastKnownOurMicSilenced = true
         if (!isStreamLive || !isDualMicPrefEnabled) {
@@ -678,6 +682,7 @@ class LiveStreamService : Service() {
                             "MIC_RECOVERED",
                             "source=$sourceName attempt=$attempt"
                         )
+                        AudioGlitchLogger.logEvent("MIC_RECOVERED", "source=$sourceName attempt=$attempt")
                         CrashReportManager.recordBreadcrumb(
                             "DualMic",
                             "Mic recovered after $sourceName attempt $attempt/$MAX_MIC_RECOVERY_ATTEMPTS"
@@ -938,6 +943,7 @@ class LiveStreamService : Service() {
             "MIC_RECOVERED",
             "Dual Mic service connected -> recreated AudioRecord source=$sourceLabel"
         )
+        AudioGlitchLogger.logEvent("MIC_RECOVERED", "Dual Mic service connected source=$sourceLabel")
         startPostStartMicSilenceWatchdog()
         return chosen
     }
@@ -1434,7 +1440,6 @@ class LiveStreamService : Service() {
                             stopSelf()
                         }
                     }
-                    else -> {}
                 }
             }
         }

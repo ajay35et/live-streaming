@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.zerolag.livestudio.data.models.CanvasMode
+import com.zerolag.livestudio.data.models.EchoCancellationMode
 import com.zerolag.livestudio.data.models.ScreenLookSettings
 import com.zerolag.livestudio.data.models.ScreenScaleMode
 import kotlinx.coroutines.flow.Flow
@@ -36,6 +37,8 @@ class StudioPreferences(private val context: Context) {
         val KEY_RESUME_AFTER_CRASH = booleanPreferencesKey("resume_after_crash")
         val KEY_DEBUG_STRESS_MODE = booleanPreferencesKey("debug_stress_mode")
         val KEY_DUAL_MIC_ENABLED = booleanPreferencesKey("dual_mic_enabled")
+        val KEY_ECHO_CANCELLATION_MODE = stringPreferencesKey("echo_cancellation_mode")
+        val KEY_AUDIO_GLITCH_LOG_ENABLED = booleanPreferencesKey("audio_glitch_log_enabled")
         val KEY_INITIAL_PERMISSIONS_PROMPTED = booleanPreferencesKey("initial_permissions_prompted")
         val KEY_THEME_MODE = stringPreferencesKey("app_theme_mode")
         val KEY_AMOLED_BLACK = booleanPreferencesKey("amoled_black_enabled")
@@ -135,6 +138,15 @@ class StudioPreferences(private val context: Context) {
         prefs[KEY_DUAL_MIC_ENABLED] ?: isDualMicEnabledSync()
     }
 
+    val echoCancellationMode: Flow<EchoCancellationMode> = context.studioDataStore.data.map { prefs ->
+        val raw = prefs[KEY_ECHO_CANCELLATION_MODE]
+        if (raw != null) EchoCancellationMode.fromString(raw) else getEchoCancellationModeSync()
+    }
+
+    val audioGlitchLogEnabled: Flow<Boolean> = context.studioDataStore.data.map { prefs ->
+        prefs[KEY_AUDIO_GLITCH_LOG_ENABLED] ?: isAudioGlitchLogEnabledSync()
+    }
+
     val themeMode: Flow<String> = context.studioDataStore.data.map { prefs ->
         prefs[KEY_THEME_MODE] ?: getThemeModeSync()
     }
@@ -144,7 +156,7 @@ class StudioPreferences(private val context: Context) {
     }
 
     val micVolume: Flow<Float> = context.studioDataStore.data.map { prefs ->
-        (prefs[KEY_MIC_VOLUME] ?: getMicVolumeSync()).coerceIn(0f, 1f)
+        (prefs[KEY_MIC_VOLUME] ?: getMicVolumeSync()).coerceIn(0f, 3f)
     }
 
     val internalVolume: Flow<Float> = context.studioDataStore.data.map { prefs ->
@@ -449,10 +461,21 @@ class StudioPreferences(private val context: Context) {
             .getBoolean("amoled_black_enabled", false)
     }
 
+    fun getEchoCancellationModeSync(): EchoCancellationMode {
+        val raw = context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .getString("echo_cancellation_mode", EchoCancellationMode.OFF.id)
+        return EchoCancellationMode.fromString(raw)
+    }
+
+    fun isAudioGlitchLogEnabledSync(): Boolean {
+        return context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .getBoolean("audio_glitch_log_enabled", true)
+    }
+
     fun getMicVolumeSync(): Float {
         return context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
-            .getFloat("mic_volume", 0.9f)
-            .coerceIn(0f, 1f)
+            .getFloat("mic_volume", 1.0f)
+            .coerceIn(0f, 3f)
     }
 
     fun getInternalVolumeSync(): Float {
@@ -483,7 +506,7 @@ class StudioPreferences(private val context: Context) {
 
     fun saveMicVolumeSync(vol: Float) {
         context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
-            .edit().putFloat("mic_volume", vol.coerceIn(0f, 1f)).apply()
+            .edit().putFloat("mic_volume", vol.coerceIn(0f, 3f)).apply()
     }
 
     fun saveInternalVolumeSync(vol: Float) {
@@ -658,6 +681,30 @@ class StudioPreferences(private val context: Context) {
         }
     }
 
+    fun saveEchoCancellationModeSync(mode: EchoCancellationMode) {
+        context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .edit().putString("echo_cancellation_mode", mode.id).commit()
+    }
+
+    suspend fun setEchoCancellationMode(mode: EchoCancellationMode) {
+        saveEchoCancellationModeSync(mode)
+        context.studioDataStore.edit { prefs ->
+            prefs[KEY_ECHO_CANCELLATION_MODE] = mode.id
+        }
+    }
+
+    fun saveAudioGlitchLogEnabledSync(enabled: Boolean) {
+        context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .edit().putBoolean("audio_glitch_log_enabled", enabled).commit()
+    }
+
+    suspend fun setAudioGlitchLogEnabled(enabled: Boolean) {
+        saveAudioGlitchLogEnabledSync(enabled)
+        context.studioDataStore.edit { prefs ->
+            prefs[KEY_AUDIO_GLITCH_LOG_ENABLED] = enabled
+        }
+    }
+
     suspend fun setThemeMode(mode: String) {
         val sanitized = when (mode.uppercase()) {
             "LIGHT", "DARK", "SYSTEM" -> mode.uppercase()
@@ -679,7 +726,7 @@ class StudioPreferences(private val context: Context) {
     }
 
     suspend fun setMicVolume(vol: Float) {
-        val clamped = vol.coerceIn(0f, 1f)
+        val clamped = vol.coerceIn(0f, 3f)
         saveMicVolumeSync(clamped)
         context.studioDataStore.edit { prefs ->
             prefs[KEY_MIC_VOLUME] = clamped

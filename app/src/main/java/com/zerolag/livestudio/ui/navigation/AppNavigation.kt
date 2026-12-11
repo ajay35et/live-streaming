@@ -73,6 +73,7 @@ import com.example.ui.theme.KuPurplePrimary
 import com.example.ui.theme.KuPurpleSecondary
 import com.example.ui.theme.KuTheme
 import com.example.ui.theme.KuVioletTint
+import com.zerolag.livestudio.data.database.AppDatabase
 import com.zerolag.livestudio.data.models.CameraShape
 import com.zerolag.livestudio.data.models.ScreenScaleMode
 import com.zerolag.livestudio.data.models.SourceType
@@ -110,6 +111,12 @@ fun AppNavigation(
     val lifecycleOwner = LocalLifecycleOwner.current
     val studioPrefs = remember(context) { StudioPreferences(context) }
     val updateManager = remember(context) { AppUpdateManager.getInstance(context) }
+
+    val dbRecoveryNotice by AppDatabase.recoveryNoticeMessage.collectAsStateWithLifecycle()
+
+    LaunchedEffect(context) {
+        AppDatabase.loadPendingRecoveryNoticeIfAny(context)
+    }
 
     val availableUpdate by updateManager.availableUpdate.collectAsStateWithLifecycle()
     val updateDownloadState by updateManager.downloadState.collectAsStateWithLifecycle()
@@ -460,6 +467,44 @@ fun AppNavigation(
                     modifier = Modifier.testTag("crash_recovery_cancel_button")
                 ) {
                     Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (currentRoute != null && currentRoute != "splash" && dbRecoveryNotice != null) {
+        AlertDialog(
+            modifier = Modifier
+                .safeDrawingPadding()
+                .testTag("database_recovery_dialog"),
+            onDismissRequest = { AppDatabase.clearRecoveryNotice(context) },
+            title = {
+                Text("Database Recovery", fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(dbRecoveryNotice.orEmpty())
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        AppDatabase.clearRecoveryNotice(context)
+                        if (currentRoute != "settings") {
+                            navController.navigate("settings") {
+                                launchSingleTop = true
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("database_recovery_settings_button")
+                ) {
+                    Text("Open Settings", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { AppDatabase.clearRecoveryNotice(context) },
+                    modifier = Modifier.testTag("database_recovery_ok_button")
+                ) {
+                    Text("OK")
                 }
             }
         )

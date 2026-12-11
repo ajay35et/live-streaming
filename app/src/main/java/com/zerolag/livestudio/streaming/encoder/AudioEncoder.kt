@@ -2,15 +2,22 @@ package com.zerolag.livestudio.streaming.encoder
 
 import android.annotation.SuppressLint
 import android.media.*
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AudioEffect
+import android.media.audiofx.NoiseSuppressor
 import android.media.projection.MediaProjection
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import com.zerolag.livestudio.data.models.AudioEffectAttachStatus
+import com.zerolag.livestudio.data.models.EchoCancellationMode
 import com.zerolag.livestudio.streaming.rtmp.RtmpClient
+import com.zerolag.livestudio.util.AudioGlitchLogger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 class AudioEncoder(
     private val sampleRateHz: Int = 44100,
@@ -20,7 +27,9 @@ class AudioEncoder(
     private var mediaProjection: MediaProjection? = null,
     private val elapsedRealtimeNanosProvider: () -> Long = { SystemClock.elapsedRealtimeNanos() },
     private val nanoTimeProvider: () -> Long = { System.nanoTime() },
-    private val micHandleFactory: ((audioSource: Int, sampleRateHz: Int, channelConfig: Int, bufferSizeInBytes: Int) -> MicCaptureHandle?)? = null
+    private val micHandleFactory: ((audioSource: Int, sampleRateHz: Int, channelConfig: Int, bufferSizeInBytes: Int) -> MicCaptureHandle?)? = null,
+    private val aecConnector: ((audioSessionId: Int) -> AudioEffectAttachOutcome)? = null,
+    private val nsConnector: ((audioSessionId: Int) -> AudioEffectAttachOutcome)? = null
 ) {
     companion object {
         private const val TAG = "AudioEncoder"
@@ -56,7 +65,19 @@ class AudioEncoder(
         override fun release() = record.release()
     }
 
+    interface AudioEffectHandle {
+        fun setEnabled(enabled: Boolean): Int
+        fun release()
+    }
+
+    data class AudioEffectAttachOutcome(
+        val handle: AudioEffectHandle?,
+        val status: AudioEffectAttachStatus
+    )
+
     private var micHandle: MicCaptureHandle? = null
+    private var attachedAecHandle: AudioEffectHandle? = null
+    private var attachedNsHandle: AudioEffectHandle? = null
     private var internalAudioRecord: AudioRecord? = null
     private var mediaCodec: MediaCodec? = null
     @Volatile
@@ -68,6 +89,16 @@ class AudioEncoder(
     private val micAudioLock = Any()
     private val micRecreateLock = Any()
     private val internalAudioLock = Any()
+    private val echoDucker = EchoDucker()
+
+    @Volatile
+    private var echoCancellationMode: EchoCancellationMode = EchoCancellationMode.OFF
+
+    private val _aecStatus = MutableStateFlow(AudioEffectAttachStatus.NOT_AVAILABLE)
+    val aecStatus: StateFlow<AudioEffectAttachStatus> = _aecStatus.asStateFlow()
+
+    private val _nsStatus = MutableStateFlow(AudioEffectAttachStatus.NOT_AVAILABLE)
+    val nsStatus: StateFlow<AudioEffectAttachStatus> = _nsStatus.asStateFlow()
 
     @Volatile
     private var currentMicAudioSource: Int = MediaRecorder.AudioSource.MIC
@@ -82,7 +113,7 @@ class AudioEncoder(
     private val _internalLevel = MutableStateFlow(0f)
     val internalLevel: StateFlow<Float> = _internalLevel.asStateFlow()
 
-    private val _micVolume = MutableStateFlow(0.9f)
+    private val _micVolume = MutableStateFlow(1.0f)
     val micVolume: StateFlow<Float> = _micVolume.asStateFlow()
 
     private val _isMicMuted = MutableStateFlow(false)
@@ -94,10 +125,18 @@ class AudioEncoder(
     private val _isInternalMuted = MutableStateFlow(false)
     val isInternalMuted: StateFlow<Boolean> = _isInternalMuted.asStateFlow()
 
-    fun setMicVolume(vol: Float) { _micVolume.value = vol.coerceIn(0f, 1f) }
+    fun setMicVolume(vol: Float) { _micVolume.value = vol.coerceIn(0f, 3f) }
     fun setMicMuted(muted: Boolean) { _isMicMuted.value = muted }
     fun setInternalVolume(vol: Float) { _internalVolume.value = vol.coerceIn(0f, 1f) }
     fun setInternalMuted(muted: Boolean) { _isInternalMuted.value = muted }
+    fun setEchoCancellationMode(mode: EchoCancellationMode) {
+        echoCancellationMode = mode
+        if (!mode.usesEchoDucking) {
+            echoDucker.reset()
+        }
+        AudioGlitchLogger.updateContext(echoMode = mode)
+    }
+    fun getEchoCancellationMode(): EchoCancellationMode = echoCancellationMode
     fun setMediaProjection(mp: MediaProjection?) { this.mediaProjection = mp }
     fun isInternalAudioCaptureActive(): Boolean = synchronized(internalAudioLock) {
         internalAudioRecord?.state == AudioRecord.STATE_INITIALIZED
@@ -186,6 +225,125 @@ class AudioEncoder(
         }
     }
 
+    private fun releaseAttachedMicEffectsLocked() {
+        attachedAecHandle?.let { handle ->
+            try { handle.release() } catch (_: Throwable) {}
+        }
+        attachedAecHandle = null
+        attachedNsHandle?.let { handle ->
+            try { handle.release() } catch (_: Throwable) {}
+        }
+        attachedNsHandle = null
+        if (!echoCancellationMode.usesAndroidEffects) {
+            _aecStatus.value = AudioEffectAttachStatus.NOT_AVAILABLE
+            _nsStatus.value = AudioEffectAttachStatus.NOT_AVAILABLE
+        }
+    }
+
+    private fun attachDefaultAec(audioSessionId: Int): AudioEffectAttachOutcome {
+        return try {
+            if (!AcousticEchoCanceler.isAvailable()) {
+                AudioEffectAttachOutcome(null, AudioEffectAttachStatus.NOT_AVAILABLE)
+            } else {
+                val aec = AcousticEchoCanceler.create(audioSessionId)
+                if (aec == null) {
+                    AudioEffectAttachOutcome(null, AudioEffectAttachStatus.FAILED)
+                } else {
+                    val rc = aec.setEnabled(true)
+                    if (rc == AudioEffect.SUCCESS || aec.enabled) {
+                        AudioEffectAttachOutcome(
+                            handle = object : AudioEffectHandle {
+                                override fun setEnabled(enabled: Boolean): Int = aec.setEnabled(enabled)
+                                override fun release() = aec.release()
+                            },
+                            status = AudioEffectAttachStatus.ATTACHED
+                        )
+                    } else {
+                        try { aec.release() } catch (_: Throwable) {}
+                        AudioEffectAttachOutcome(null, AudioEffectAttachStatus.FAILED)
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "AcousticEchoCanceler attach failed: ${t.message}")
+            AudioEffectAttachOutcome(null, AudioEffectAttachStatus.FAILED)
+        }
+    }
+
+    private fun attachDefaultNs(audioSessionId: Int): AudioEffectAttachOutcome {
+        return try {
+            if (!NoiseSuppressor.isAvailable()) {
+                AudioEffectAttachOutcome(null, AudioEffectAttachStatus.NOT_AVAILABLE)
+            } else {
+                val ns = NoiseSuppressor.create(audioSessionId)
+                if (ns == null) {
+                    AudioEffectAttachOutcome(null, AudioEffectAttachStatus.FAILED)
+                } else {
+                    val rc = ns.setEnabled(true)
+                    if (rc == AudioEffect.SUCCESS || ns.enabled) {
+                        AudioEffectAttachOutcome(
+                            handle = object : AudioEffectHandle {
+                                override fun setEnabled(enabled: Boolean): Int = ns.setEnabled(enabled)
+                                override fun release() = ns.release()
+                            },
+                            status = AudioEffectAttachStatus.ATTACHED
+                        )
+                    } else {
+                        try { ns.release() } catch (_: Throwable) {}
+                        AudioEffectAttachOutcome(null, AudioEffectAttachStatus.FAILED)
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "NoiseSuppressor attach failed: ${t.message}")
+            AudioEffectAttachOutcome(null, AudioEffectAttachStatus.FAILED)
+        }
+    }
+
+    private fun attachAudioEffectsForMic(audioSessionId: Int) {
+        releaseAttachedMicEffectsLocked()
+        val mode = echoCancellationMode
+        if (!mode.usesAndroidEffects) {
+            _aecStatus.value = AudioEffectAttachStatus.NOT_AVAILABLE
+            _nsStatus.value = AudioEffectAttachStatus.NOT_AVAILABLE
+            AudioGlitchLogger.updateContext(
+                echoMode = mode,
+                aecStatus = AudioEffectAttachStatus.NOT_AVAILABLE,
+                nsStatus = AudioEffectAttachStatus.NOT_AVAILABLE
+            )
+            return
+        }
+
+        val aecOutcome = try {
+            aecConnector?.invoke(audioSessionId) ?: attachDefaultAec(audioSessionId)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Custom AEC connector failed: ${t.message}")
+            AudioEffectAttachOutcome(null, AudioEffectAttachStatus.FAILED)
+        }
+        attachedAecHandle = aecOutcome.handle
+        _aecStatus.value = aecOutcome.status
+
+        val nsOutcome = try {
+            nsConnector?.invoke(audioSessionId) ?: attachDefaultNs(audioSessionId)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Custom NS connector failed: ${t.message}")
+            AudioEffectAttachOutcome(null, AudioEffectAttachStatus.FAILED)
+        }
+        attachedNsHandle = nsOutcome.handle
+        _nsStatus.value = nsOutcome.status
+
+        AudioGlitchLogger.updateContext(
+            echoMode = mode,
+            aecStatus = aecOutcome.status,
+            nsStatus = nsOutcome.status
+        )
+        Log.i(
+            TAG,
+            "Echo cancellation effects for session=$audioSessionId (mode=${mode.label}): " +
+                "AEC=${aecOutcome.status.label}, NS=${nsOutcome.status.label}"
+        )
+    }
+
     @SuppressLint("MissingPermission")
     private fun createAndStartMicHandle(audioSource: Int, dualMicActive: Boolean = false): MicCaptureHandle? {
         val safeSource = sanitizeMicAudioSource(audioSource)
@@ -203,10 +361,12 @@ class AudioEncoder(
                     safeSource
                 )
             if (handle.state == AudioRecord.STATE_INITIALIZED) {
+                attachAudioEffectsForMic(handle.audioSessionId)
                 handle.startRecording()
                 currentMicAudioSource = safeSource
                 createdWithDualMicActive = dualMicActive
                 totalMicFramesRead = 0L
+                lastMicReadElapsedMs = 0L
                 Log.i(TAG, "Mic AudioRecord started (source=$safeSource, dualMicActive=$dualMicActive, sessionId=${handle.audioSessionId})")
                 handle
             } else {
@@ -230,6 +390,7 @@ class AudioEncoder(
         return synchronized(micRecreateLock) {
             if (!isRecording) return@synchronized null
             val prev = synchronized(micAudioLock) {
+                releaseAttachedMicEffectsLocked()
                 micHandle.also { micHandle = null }
             }
             if (prev != null) {
@@ -242,6 +403,7 @@ class AudioEncoder(
                 if (newHandle != null) {
                     val installed = synchronized(micAudioLock) {
                         if (!isRecording) {
+                            releaseAttachedMicEffectsLocked()
                             false
                         } else {
                             micHandle = newHandle
@@ -279,7 +441,11 @@ class AudioEncoder(
                 try { prev.stop() } catch (_: Exception) {}
                 try { prev.release() } catch (_: Exception) {}
             }
+            lastIntReadElapsedMs = 0L
             if (!isRecording || newMediaProjection == null) return
+            if (prev != null) {
+                AudioGlitchLogger.reportInternalCaptureRestart()
+            }
             val channelConfig = if (channelCount == 1) AudioFormat.CHANNEL_IN_MONO else AudioFormat.CHANNEL_IN_STEREO
             val minBufferSize = Math.max(2048, AudioRecord.getMinBufferSize(sampleRateHz, channelConfig, AudioFormat.ENCODING_PCM_16BIT))
             try {
@@ -400,6 +566,8 @@ class AudioEncoder(
     private var totalIntFramesRead = 0L
     private var lastAudioPtsMs = -1L
     private var lastDriftCheckWallMs = 0L
+    private var lastMicReadElapsedMs = 0L
+    private var lastIntReadElapsedMs = 0L
 
     fun snapToWallClockOnNextRead() {
         forceSnapToWallOnNextRead = true
@@ -567,14 +735,24 @@ class AudioEncoder(
         var activeBufferEndFrames = 0L
 
         if (hasMic) {
-            micRead = try {
+            val rawMicRead = try {
                 micRec!!.read(micBuffer, 0, bufferSize)
             } catch (_: Exception) {
                 -1
             }
-            if (micRead > 0) {
+            if (rawMicRead > 0) {
+                micRead = rawMicRead
                 totalMicFramesRead += micRead / bytesPerFrame
                 activeBufferEndFrames = totalMicFramesRead
+                val nowElapsedMs = elapsedRealtimeNanosProvider() / 1_000_000L
+                val expectedMs = ((micRead / bytesPerFrame) * 1000L) / sampleRateHz.coerceAtLeast(1)
+                if (lastMicReadElapsedMs > 0L) {
+                    val deltaMs = nowElapsedMs - lastMicReadElapsedMs
+                    if (deltaMs - expectedMs > AudioGlitchLogger.AUDIO_GAP_THRESHOLD_MS) {
+                        AudioGlitchLogger.reportTimestampGapFromEncoder(deltaMs - expectedMs, isMic = true)
+                    }
+                }
+                lastMicReadElapsedMs = nowElapsedMs
                 hasTs = try {
                     micRec!!.getTimestamp(audioTimestamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS
                 } catch (_: Exception) {
@@ -585,6 +763,9 @@ class AudioEncoder(
                     tsNano = audioTimestamp.nanoTime
                 }
             } else {
+                if (rawMicRead < 0) {
+                    AudioGlitchLogger.reportReadErrorFromEncoder(rawMicRead)
+                }
                 micRead = 0
             }
         }
@@ -596,17 +777,25 @@ class AudioEncoder(
                 silenceChunkBytes
             }
             val rawIntRead = try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    intRec!!.read(intBuffer, 0, intTargetBytes, AudioRecord.READ_NON_BLOCKING)
-                } else {
-                    intRec!!.read(intBuffer, 0, intTargetBytes)
-                }
+                intRec!!.read(intBuffer, 0, intTargetBytes, AudioRecord.READ_NON_BLOCKING)
             } catch (_: Exception) {
-                0
+                -1
+            }
+            if (rawIntRead < 0) {
+                AudioGlitchLogger.reportReadErrorFromEncoder(rawIntRead)
             }
             intRead = rawIntRead.coerceAtLeast(0)
             if (intRead > 0) {
                 totalIntFramesRead += intRead / bytesPerFrame
+                val nowElapsedMs = elapsedRealtimeNanosProvider() / 1_000_000L
+                val expectedMs = ((intRead / bytesPerFrame) * 1000L) / sampleRateHz.coerceAtLeast(1)
+                if (lastIntReadElapsedMs > 0L) {
+                    val deltaMs = nowElapsedMs - lastIntReadElapsedMs
+                    if (deltaMs - expectedMs > AudioGlitchLogger.AUDIO_GAP_THRESHOLD_MS) {
+                        AudioGlitchLogger.reportTimestampGapFromEncoder(deltaMs - expectedMs, isMic = false)
+                    }
+                }
+                lastIntReadElapsedMs = nowElapsedMs
                 if (!hasTs) {
                     activeBufferEndFrames = totalIntFramesRead
                     hasTs = try {
@@ -622,6 +811,9 @@ class AudioEncoder(
             }
         }
 
+        val rawMicBytes = micRead
+        val rawIntBytes = intRead
+
         if (!hasMic || micRead <= 0) {
             if (hasInt && intRead > 0) {
                 java.util.Arrays.fill(micBuffer, 0, intRead, 0.toByte())
@@ -636,27 +828,69 @@ class AudioEncoder(
         val validBytes = Math.max(micRead, intRead)
         if (validBytes > 0) {
             var micSum = 0.0
+            var rawMicSqSum = 0.0
             var intSum = 0.0
             val samplesCount = validBytes / 2
+            val chunkDurationMs = if (sampleRateHz > 0) {
+                ((validBytes / bytesPerFrame.coerceAtLeast(2)) * 1000f) / sampleRateHz
+            } else {
+                20f
+            }
 
             val currentMicVol = if (_isMicMuted.value) 0f else _micVolume.value
             val currentIntVol = if (_isInternalMuted.value) 0f else _internalVolume.value
 
+            var rawMicRmsNorm = 0f
+            var rawIntRmsNorm = 0f
+            val strongDuckingActive = echoCancellationMode.usesEchoDucking &&
+                hasInt && rawIntBytes > 0 && !_isMicMuted.value && currentMicVol > 0f
+            if (strongDuckingActive) {
+                var preMicSq = 0.0
+                var preIntSq = 0.0
+                for (i in 0 until validBytes step 2) {
+                    if (i + 1 < validBytes) {
+                        if (i + 1 < rawMicBytes) {
+                            var sM = (micBuffer[i].toInt() and 0xFF) or (micBuffer[i + 1].toInt() shl 8)
+                            if (sM > 32767) sM -= 65536
+                            preMicSq += sM.toDouble() * sM
+                        }
+                        if (i + 1 < rawIntBytes) {
+                            var sI = (intBuffer[i].toInt() and 0xFF) or (intBuffer[i + 1].toInt() shl 8)
+                            if (sI > 32767) sI -= 65536
+                            preIntSq += sI.toDouble() * sI
+                        }
+                    }
+                }
+                if (samplesCount > 0) {
+                    rawMicRmsNorm = (sqrt(preMicSq / samplesCount) / 32768.0).toFloat()
+                    rawIntRmsNorm = (sqrt(preIntSq / samplesCount) / 32768.0).toFloat()
+                }
+            }
+
+            val duckGain = echoDucker.updateForChunk(
+                micRmsNormalized = rawMicRmsNorm,
+                internalRmsNormalized = rawIntRmsNorm,
+                chunkDurationMs = chunkDurationMs,
+                enabled = strongDuckingActive
+            )
+            val effectiveMicVol = currentMicVol * duckGain
+
             for (i in 0 until validBytes step 2) {
                 if (i + 1 < validBytes) {
                     var sMic = 0
-                    if (i + 1 < micRead) {
+                    if (i + 1 < rawMicBytes) {
                         sMic = (micBuffer[i].toInt() and 0xFF) or (micBuffer[i + 1].toInt() shl 8)
                         if (sMic > 32767) sMic -= 65536
                     }
+                    rawMicSqSum += sMic.toDouble() * sMic
 
                     var sInt = 0
-                    if (i + 1 < intRead) {
+                    if (i + 1 < rawIntBytes) {
                         sInt = (intBuffer[i].toInt() and 0xFF) or (intBuffer[i + 1].toInt() shl 8)
                         if (sInt > 32767) sInt -= 65536
                     }
 
-                    val processedMic = sMic * currentMicVol
+                    val processedMic = AudioSoftLimiter.applyGainWithSoftLimiter(sMic, effectiveMicVol)
                     val processedInt = sInt * currentIntVol
 
                     micSum += processedMic * processedMic
@@ -668,8 +902,24 @@ class AudioEncoder(
                 }
             }
 
-            _micLevel.value = if (samplesCount > 0) (Math.sqrt(micSum / samplesCount) / 32768.0).toFloat().coerceIn(0f, 1f) else 0f
-            _internalLevel.value = if (samplesCount > 0) (Math.sqrt(intSum / samplesCount) / 32768.0).toFloat().coerceIn(0f, 1f) else 0f
+            val computedRawMicRms = if (samplesCount > 0) (sqrt(rawMicSqSum / samplesCount) / 32768.0).toFloat() else 0f
+            _micLevel.value = if (samplesCount > 0) (sqrt(micSum / samplesCount) / 32768.0).toFloat().coerceIn(0f, 1f) else 0f
+            _internalLevel.value = if (samplesCount > 0) (sqrt(intSum / samplesCount) / 32768.0).toFloat().coerceIn(0f, 1f) else 0f
+
+            AudioGlitchLogger.recordAudioChunkFromEncoder(
+                micBuffer = micBuffer,
+                micValidBytes = rawMicBytes,
+                intBuffer = intBuffer,
+                intValidBytes = rawIntBytes,
+                mixedBuffer = mixedBuffer,
+                mixedValidBytes = validBytes,
+                sampleRateHz = sampleRateHz,
+                channelCount = channelCount,
+                isLiveUnpaused = isPublishActive,
+                isMicMuted = _isMicMuted.value,
+                isInternalMuted = _isInternalMuted.value,
+                rawMicRmsNormalized = computedRawMicRms
+            )
 
             if (isPublishActive) {
                 val samplesInRead = validBytes / bytesPerFrame
@@ -726,6 +976,7 @@ class AudioEncoder(
             Log.w(TAG, "AudioEncoder join error: ${e.message}")
         }
         synchronized(micAudioLock) {
+            releaseAttachedMicEffectsLocked()
             try {
                 micHandle?.stop()
                 micHandle?.release()
@@ -734,6 +985,7 @@ class AudioEncoder(
             }
             micHandle = null
         }
+        echoDucker.reset()
         synchronized(internalAudioLock) {
             try {
                 internalAudioRecord?.stop()

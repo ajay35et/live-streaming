@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.util.Log
+import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -290,6 +291,7 @@ object CrashReportManager {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.R)
     internal fun processHistoricalExitReasons(
         context: Context,
         exitInfos: List<ApplicationExitInfo>
@@ -372,6 +374,7 @@ object CrashReportManager {
         notifyUpdated()
     }
 
+    @RequiresApi(Build.VERSION_CODES.R)
     internal fun buildExitMetadataReport(
         context: Context,
         info: ApplicationExitInfo,
@@ -407,6 +410,7 @@ object CrashReportManager {
         return redactUrlsForLog(sb.toString())
     }
 
+    @RequiresApi(Build.VERSION_CODES.R)
     internal fun saveRawTombstoneBytes(info: ApplicationExitInfo, targetFile: File): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
         return try {

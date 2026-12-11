@@ -10,6 +10,7 @@ import androidx.room.withTransaction
 import com.example.BuildConfig
 import com.zerolag.livestudio.data.database.AppDatabase
 import com.zerolag.livestudio.data.models.CanvasMode
+import com.zerolag.livestudio.data.models.EchoCancellationMode
 import com.zerolag.livestudio.data.models.SceneEntity
 import com.zerolag.livestudio.data.models.ScreenLookSettings
 import com.zerolag.livestudio.data.models.ScreenScaleMode
@@ -89,7 +90,10 @@ data class BackupAppSettings(
     val dualMicEnabled: Boolean,
     val verticalScreenScaleMode: ScreenScaleMode = ScreenScaleMode.FIT_BLUR,
     val landscapeScreenLook: ScreenLookSettings = ScreenLookSettings.DEFAULT,
-    val verticalScreenLook: ScreenLookSettings = ScreenLookSettings.DEFAULT
+    val verticalScreenLook: ScreenLookSettings = ScreenLookSettings.DEFAULT,
+    val echoCancellationMode: EchoCancellationMode? = null,
+    val audioGlitchLogEnabled: Boolean? = null,
+    val micVolume: Float? = null
 )
 
 @Immutable
@@ -335,6 +339,9 @@ object BackupManager {
                     put("pauseScreenScaleMode", studioPrefs.getPauseScreenScaleModeSync().id)
                     put("debugStressMode", studioPrefs.isDebugStressModeEnabledSync())
                     put("dualMicEnabled", studioPrefs.isDualMicEnabledSync())
+                    put("echoCancellationMode", studioPrefs.getEchoCancellationModeSync().id)
+                    put("audioGlitchLogEnabled", studioPrefs.isAudioGlitchLogEnabledSync())
+                    put("micVolume", studioPrefs.getMicVolumeSync().toDouble())
                     val landscapeLook = studioPrefs.getScreenLookSettingsForCanvasSync(CanvasMode.LANDSCAPE)
                     put(
                         "landscapeScreenLook",
@@ -593,7 +600,22 @@ object BackupManager {
                 dualMicEnabled = s.optBoolean("dualMicEnabled", false),
                 verticalScreenScaleMode = verticalScale,
                 landscapeScreenLook = parseScreenLook("landscapeScreenLook"),
-                verticalScreenLook = parseScreenLook("verticalScreenLook")
+                verticalScreenLook = parseScreenLook("verticalScreenLook"),
+                echoCancellationMode = if (s.has("echoCancellationMode")) {
+                    EchoCancellationMode.fromString(s.optString("echoCancellationMode", EchoCancellationMode.OFF.id))
+                } else {
+                    null
+                },
+                audioGlitchLogEnabled = if (s.has("audioGlitchLogEnabled")) {
+                    s.optBoolean("audioGlitchLogEnabled", true)
+                } else {
+                    null
+                },
+                micVolume = if (s.has("micVolume")) {
+                    s.optDouble("micVolume", 1.0).toFloat().coerceIn(0f, 3f)
+                } else {
+                    null
+                }
             )
         }
 
@@ -759,6 +781,9 @@ object BackupManager {
             studioPrefs.setPauseScreenScaleMode(settings.pauseScreenScaleMode)
             studioPrefs.setDebugStressMode(settings.debugStressMode)
             studioPrefs.setDualMicEnabled(settings.dualMicEnabled)
+            settings.echoCancellationMode?.let { studioPrefs.setEchoCancellationMode(it) }
+            settings.audioGlitchLogEnabled?.let { studioPrefs.setAudioGlitchLogEnabled(it) }
+            settings.micVolume?.let { studioPrefs.setMicVolume(it) }
             studioPrefs.setScreenLookSettingsForCanvas(CanvasMode.LANDSCAPE, settings.landscapeScreenLook)
             studioPrefs.setScreenLookSettingsForCanvas(CanvasMode.VERTICAL, settings.verticalScreenLook)
         }
@@ -767,6 +792,9 @@ object BackupManager {
             try {
                 val engine = RtmpStreamEngine.getInstance(context)
                 if (settings != null) {
+                    settings.echoCancellationMode?.let { engine.setEchoCancellationMode(it) }
+                    settings.audioGlitchLogEnabled?.let { engine.setAudioGlitchLogEnabled(it) }
+                    settings.micVolume?.let { engine.setMicVolume(it) }
                     engine.compositor.showOverlayInStream = settings.showOverlayInStream
                     val activeModeAfterImport = studioPrefs.getActiveCanvasModeSync()
                     val activeScaleAfterImport = if (activeModeAfterImport == CanvasMode.VERTICAL) {

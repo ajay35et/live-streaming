@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -17,6 +18,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -826,6 +828,7 @@ class VideoPlayerManager(
         return selection to probed
     }
 
+    @OptIn(UnstableApi::class)
     private fun createHardwarePreferredCodecSelector(): MediaCodecSelector {
         return MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
             val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(
@@ -872,6 +875,7 @@ class VideoPlayerManager(
         }
     }
 
+    @OptIn(UnstableApi::class)
     private fun setupNewPlayer(
         sourceId: Long,
         videoUri: String,

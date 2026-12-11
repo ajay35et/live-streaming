@@ -29,6 +29,7 @@ import com.zerolag.livestudio.ui.components.KuSectionLabel
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
 import com.zerolag.livestudio.ui.components.kuTopBarInsets
 import com.zerolag.livestudio.ui.viewmodel.StreamViewModel
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -93,6 +94,14 @@ fun AudioMixerScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Microphone Audio", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (isMicMuted) "0%" else "${(micVolume.coerceIn(0f, 3f) * 100f).roundToInt()}%",
+                                color = colors.primary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                modifier = Modifier.testTag("audio_mixer_mic_percent")
+                            )
                         }
 
                         IconButton(
@@ -108,12 +117,14 @@ fun AudioMixerScreen(
                     }
 
                     Slider(
-                        value = micVolume,
+                        value = if (isMicMuted) 0f else micVolume.coerceIn(0f, 3f),
                         onValueChange = { viewModel.setMicVolume(it) },
+                        valueRange = 0f..3f,
                         colors = SliderDefaults.colors(
                             thumbColor = colors.primary,
                             activeTrackColor = colors.primary
-                        )
+                        ),
+                        modifier = Modifier.testTag("audio_mixer_mic_slider")
                     )
 
                     AudioLevelMeter(level = if (isMicMuted) 0f else micLevel, label = "Mic Input Level")

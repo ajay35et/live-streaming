@@ -388,9 +388,9 @@ internal fun buildRemoteControlHtml(): String = """
       <button id="micMuteBtn" class="btn mic-toggle" type="button">Mic Active — Tap to Mute</button>
       <div class="slider-head">
         <span>Mic Volume</span>
-        <span id="micVolLabel" class="val-chip">90%</span>
+        <span id="micVolLabel" class="val-chip">100%</span>
       </div>
-      <input id="micVolSlider" type="range" min="0" max="100" value="90">
+      <input id="micVolSlider" type="range" min="0" max="300" value="100">
     </div>
 
     <div class="card">
@@ -544,7 +544,7 @@ internal fun buildRemoteControlHtml(): String = """
     justReconnectedMessage: null,
     paused: false,
     micMuted: false,
-    micVolume: 90,
+    micVolume: 100,
     gameVolume: 80,
     scenes: [],
     activeSceneId: null,
