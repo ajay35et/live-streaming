@@ -1,5 +1,6 @@
 package com.zerolag.livestudio.update
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
@@ -11,7 +12,8 @@ data class AppUpdateInfo(
     val versionName: String,
     val sha256: String,
     val apkDownloadUrl: String,
-    val whatsNew: String
+    val whatsNew: String,
+    val isPrerelease: Boolean = false
 )
 
 sealed interface AppUpdateDownloadState {
@@ -37,6 +39,8 @@ object GitHubReleaseParser {
     const val GITHUB_REPO = "ajay35et/live-streaming"
     const val LATEST_RELEASE_API_URL =
         "https://api.github.com/repos/$GITHUB_REPO/releases/latest"
+    const val RELEASES_LIST_API_URL =
+        "https://api.github.com/repos/$GITHUB_REPO/releases?per_page=10"
     const val CORRUPTED_UPDATE_MESSAGE = "Update corrupted, try again"
 
     private val VERSION_CODE_LINE_REGEX = Regex("""(?im)^\s*versionCode\s*:\s*(\d+)\s*$""")
@@ -98,48 +102,74 @@ object GitHubReleaseParser {
     fun parseLatestReleaseJson(json: String): AppUpdateInfo? {
         return try {
             val root = JSONObject(json)
-            if (root.optBoolean("draft", false) || root.optBoolean("prerelease", false)) {
-                return null
-            }
-            val body = root.optString("body", "")
-            val versionCode = parseVersionCode(body) ?: return null
-            val sha256 = parseSha256(body) ?: return null
-
-            val assets = root.optJSONArray("assets") ?: return null
-            var preferredApkUrl: String? = null
-            var fallbackApkUrl: String? = null
-            for (i in 0 until assets.length()) {
-                val asset = assets.optJSONObject(i) ?: continue
-                val name = asset.optString("name", "").trim()
-                val downloadUrl = asset.optString("browser_download_url", "").trim()
-                if (name.endsWith(".apk", ignoreCase = true) &&
-                    downloadUrl.startsWith("https://", ignoreCase = true)
-                ) {
-                    if (name.equals("KU-LIVE.apk", ignoreCase = true)) {
-                        preferredApkUrl = downloadUrl
-                        break
-                    } else if (fallbackApkUrl == null) {
-                        fallbackApkUrl = downloadUrl
-                    }
-                }
-            }
-            val apkUrl = preferredApkUrl ?: fallbackApkUrl ?: return null
-
-            val tagVersion = root.optString("tag_name", "").trim().removePrefix("v").removePrefix("V")
-            val releaseName = root.optString("name", "").trim().removePrefix("v").removePrefix("V")
-            val versionName = parseVersionNameFromBody(body)
-                ?: tagVersion.ifBlank { releaseName.ifBlank { versionCode.toString() } }
-
-            AppUpdateInfo(
-                versionCode = versionCode,
-                versionName = versionName,
-                sha256 = sha256,
-                apkDownloadUrl = apkUrl,
-                whatsNew = extractWhatsNew(body)
-            )
+            parseReleaseObject(root, allowPrerelease = false)
         } catch (_: Throwable) {
             null
         }
+    }
+
+    fun parseLatestIncludingPrereleasesJson(jsonArray: String): AppUpdateInfo? {
+        return try {
+            val releases = JSONArray(jsonArray)
+            var best: AppUpdateInfo? = null
+            for (i in 0 until releases.length()) {
+                val obj = releases.optJSONObject(i) ?: continue
+                val candidate = parseReleaseObject(obj, allowPrerelease = true) ?: continue
+                if (best == null || candidate.versionCode > best.versionCode) {
+                    best = candidate
+                }
+            }
+            best
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun parseReleaseObject(root: JSONObject, allowPrerelease: Boolean): AppUpdateInfo? {
+        if (root.optBoolean("draft", false)) {
+            return null
+        }
+        val isPrerelease = root.optBoolean("prerelease", false)
+        if (!allowPrerelease && isPrerelease) {
+            return null
+        }
+        val body = root.optString("body", "")
+        val versionCode = parseVersionCode(body) ?: return null
+        val sha256 = parseSha256(body) ?: return null
+
+        val assets = root.optJSONArray("assets") ?: return null
+        var preferredApkUrl: String? = null
+        var fallbackApkUrl: String? = null
+        for (i in 0 until assets.length()) {
+            val asset = assets.optJSONObject(i) ?: continue
+            val name = asset.optString("name", "").trim()
+            val downloadUrl = asset.optString("browser_download_url", "").trim()
+            if (name.endsWith(".apk", ignoreCase = true) &&
+                downloadUrl.startsWith("https://", ignoreCase = true)
+            ) {
+                if (name.equals("KU-LIVE.apk", ignoreCase = true)) {
+                    preferredApkUrl = downloadUrl
+                    break
+                } else if (fallbackApkUrl == null) {
+                    fallbackApkUrl = downloadUrl
+                }
+            }
+        }
+        val apkUrl = preferredApkUrl ?: fallbackApkUrl ?: return null
+
+        val tagVersion = root.optString("tag_name", "").trim().removePrefix("v").removePrefix("V")
+        val releaseName = root.optString("name", "").trim().removePrefix("v").removePrefix("V")
+        val versionName = parseVersionNameFromBody(body)
+            ?: tagVersion.ifBlank { releaseName.ifBlank { versionCode.toString() } }
+
+        return AppUpdateInfo(
+            versionCode = versionCode,
+            versionName = versionName,
+            sha256 = sha256,
+            apkDownloadUrl = apkUrl,
+            whatsNew = extractWhatsNew(body),
+            isPrerelease = isPrerelease
+        )
     }
 
     fun computeFileSha256(file: File): String {

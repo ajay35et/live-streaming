@@ -613,11 +613,17 @@ fun AppNavigation(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val versionLabel = if (activeUpdate.isPrerelease) {
+                            "Version ${activeUpdate.versionName} Beta (Build ${activeUpdate.versionCode})"
+                        } else {
+                            "Version ${activeUpdate.versionName} (Build ${activeUpdate.versionCode})"
+                        }
                         Text(
-                            text = "Version ${activeUpdate.versionName} (Build ${activeUpdate.versionCode})",
+                            text = versionLabel,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp,
-                            color = versionColor
+                            color = versionColor,
+                            modifier = Modifier.testTag("app_update_version_text")
                         )
                         Text(
                             text = "What's new",
@@ -786,6 +792,7 @@ fun AppNavigation(
                 activeCanvasMode = activeCanvasMode,
                 isLoading = isHomeLoading,
                 hasAvailableUpdate = availableUpdate != null,
+                isBetaUpdate = availableUpdate?.isPrerelease == true,
                 onUpdateBannerClick = {
                     if (latestIsStreamActive) {
                         Toast.makeText(

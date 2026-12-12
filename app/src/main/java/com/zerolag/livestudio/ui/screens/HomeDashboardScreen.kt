@@ -55,6 +55,7 @@ fun HomeDashboardScreen(
     activeCanvasMode: CanvasMode = CanvasMode.LANDSCAPE,
     isLoading: Boolean = false,
     hasAvailableUpdate: Boolean = false,
+    isBetaUpdate: Boolean = false,
     onUpdateBannerClick: () -> Unit = {},
     onNavigate: (String) -> Unit,
     onStartLiveClick: () -> Unit,
@@ -113,6 +114,11 @@ fun HomeDashboardScreen(
         bottomBar = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 if (hasAvailableUpdate && !isLoading) {
+                    val updateBannerText = if (isBetaUpdate) {
+                        "New beta update available"
+                    } else {
+                        "New update available"
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -127,13 +133,13 @@ fun HomeDashboardScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.SystemUpdate,
-                            contentDescription = "New update available",
+                            contentDescription = updateBannerText,
                             tint = Color.White,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "New update available",
+                            text = updateBannerText,
                             color = Color.White,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold

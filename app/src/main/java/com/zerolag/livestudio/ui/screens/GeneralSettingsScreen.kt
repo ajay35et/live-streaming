@@ -77,6 +77,7 @@ import com.zerolag.livestudio.ui.components.RemoteLiveViewCard
 import com.zerolag.livestudio.ui.components.SupportReportCard
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
 import com.zerolag.livestudio.ui.components.kuTopBarInsets
+import com.zerolag.livestudio.update.AppUpdateManager
 import com.zerolag.livestudio.util.OemBackgroundSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -321,6 +322,10 @@ fun GeneralSettingsScreen(
 
                 item(key = "appearance_theme") {
                     AppearanceSettingsCard()
+                }
+
+                item(key = "beta_updates") {
+                    BetaUpdatesSettingItem()
                 }
 
                 item(key = "about_footer") {
@@ -1394,6 +1399,40 @@ private fun ShowOverlayDeveloperItem() {
                 ?.showOverlayInStream = show
             scope.launch { studioPrefs.setShowOverlayInStream(show) }
         }
+    )
+}
+
+@Composable
+private fun BetaUpdatesSettingItem() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val studioPrefs = remember(context) { StudioPreferences(context) }
+    val betaUpdatesEnabled by studioPrefs.betaUpdatesEnabled.collectAsStateWithLifecycle(
+        initialValue = studioPrefs.isBetaUpdatesEnabledSync()
+    )
+    var optimisticChecked by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(betaUpdatesEnabled) {
+        if (optimisticChecked == betaUpdatesEnabled) {
+            optimisticChecked = null
+        }
+    }
+    val isChecked = optimisticChecked ?: betaUpdatesEnabled
+
+    SettingSwitchCard(
+        title = "Beta updates",
+        subtitle = "Also get pre-release builds. They may be less stable.",
+        icon = Icons.Rounded.Science,
+        checked = isChecked,
+        onCheckedChange = { enabled ->
+            optimisticChecked = enabled
+            studioPrefs.saveBetaUpdatesEnabledSync(enabled)
+            scope.launch {
+                studioPrefs.setBetaUpdatesEnabled(enabled)
+            }
+            AppUpdateManager.getInstance(context).onBetaUpdatesPreferenceChanged()
+        },
+        modifier = Modifier.testTag("beta_updates_switch_card"),
+        switchModifier = Modifier.testTag("beta_updates_switch")
     )
 }
 

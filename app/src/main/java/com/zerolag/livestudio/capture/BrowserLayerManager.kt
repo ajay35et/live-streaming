@@ -6,7 +6,10 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.hardware.display.DisplayManager
@@ -48,7 +51,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
+import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
@@ -122,6 +128,8 @@ class BrowserLayerManager(
         const val GPU_FIRST_FRAME_TIMEOUT_MS = 3000L
         const val INACTIVE_HOLDER_TTL_MS = 30L * 60L * 1000L
         const val STATS_THROTTLE_MS = 500L
+        const val HEARTBEAT_INTERVAL_MS = 1000L
+        const val DIAGNOSTIC_BREADCRUMB_THROTTLE_MS = 10_000L
         const val GPU_FALLBACK_STATUS_TEXT = "GPU render fail, compatible mode"
 
         fun parseRenderMode(raw: String?): RenderMode {
@@ -398,6 +406,16 @@ class BrowserLayerManager(
         var onStagedReadyCallback: ((Long) -> Unit)? = null
     ) {
         val gpuLock = Any()
+        val trailingFramePending = AtomicBoolean(false)
+        var gpuTrailingRunnable: Runnable? = null
+        var heartbeatRunnable: Runnable? = null
+        val lastTrailingBreadcrumbMs = AtomicLong(-1L)
+        val lastHeartbeatBreadcrumbMs = AtomicLong(-1L)
+        @Volatile var lastHeartbeatFiredMs: Long = 0L
+        val gpuSrcPaint = Paint().apply {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)
+            isFilterBitmap = false
+        }
         val redactedUrl: String get() = redactUrlForLog(url)
     }
 
@@ -450,6 +468,20 @@ class BrowserLayerManager(
     private var currentStreamTargetFps: Int = DEFAULT_STREAM_FPS
 
     private var inactiveExpiryRunnable: Runnable? = null
+
+    internal class GpuFrameData(
+        val width: Int,
+        val height: Int,
+        val pixelStride: Int,
+        val rowStride: Int,
+        val buffer: ByteBuffer,
+        private val onClose: () -> Unit = {}
+    ) {
+        fun close() = onClose()
+    }
+
+    @Volatile
+    internal var gpuFrameAcquirerForTest: ((ImageReader) -> GpuFrameData?)? = null
 
     internal fun getActiveHolderCountForTest(): Int = activeHolders.size
 
@@ -653,6 +685,7 @@ class BrowserLayerManager(
                 runOnMain {
                     if (promoted.isReleased || activeHolders[source.id] !== promoted) return@runOnMain
                     if (isPaused) {
+                        cancelHeartbeat(promoted)
                         try { promoted.webView?.onPause() } catch (_: Throwable) {}
                     } else {
                         try {
@@ -663,6 +696,7 @@ class BrowserLayerManager(
                             captureCompatibleFrameOnce(promoted)
                             rescheduleCompatibleCapture(promoted)
                         }
+                        scheduleHeartbeat(promoted)
                     }
                     publishStats(promoted)
                 }
@@ -801,6 +835,14 @@ class BrowserLayerManager(
                     !renderModeChanged && !autoRefreshChanged && !muteChanged && !effectiveMuteChanged &&
                     !shouldReloadForAutoRefresh && existing.webView != null
                 ) {
+                    runOnMain {
+                        if (existing.isReleased || activeHolders[source.id] !== existing || !existing.isActiveInScene) return@runOnMain
+                        if (existing.isPaused || isGloballyPaused) {
+                            cancelHeartbeat(existing)
+                        } else if (existing.heartbeatRunnable == null) {
+                            scheduleHeartbeat(existing)
+                        }
+                    }
                     publishStats(existing)
                     continue
                 }
@@ -862,6 +904,11 @@ class BrowserLayerManager(
                     if (existing.effectiveRenderMode == RenderMode.COMPATIBLE) {
                         rescheduleCompatibleCapture(existing)
                     }
+                    if (existing.isPaused || isGloballyPaused) {
+                        cancelHeartbeat(existing)
+                    } else if (existing.heartbeatRunnable == null) {
+                        scheduleHeartbeat(existing)
+                    }
                 }
             } else {
                 val holder = BrowserHolder(
@@ -901,10 +948,14 @@ class BrowserLayerManager(
         holder.isActiveInScene = false
         holder.isPaused = true
         holder.inactiveSinceMs = clockMs()
+        holder.trailingFramePending.set(false)
+        holder.gpuTrailingRunnable?.let { holder.gpuHandler?.removeCallbacks(it) }
+        holder.gpuTrailingRunnable = null
         compositor.clearBrowserFrame(holder.sourceId, clearStatus = true)
         removeStats(holder.sourceId)
         CrashReportManager.recordBreadcrumb(TAG, "browser=${holder.sourceId} pausedInBackground ${holder.redactedUrl}")
         runOnMain {
+            cancelHeartbeat(holder)
             holder.captureRunnable?.let { mainHandler.removeCallbacks(it) }
             holder.captureRunnable = null
             holder.gpuTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -995,6 +1046,10 @@ class BrowserLayerManager(
             for (holder in activeHolders.values) {
                 if (holder.isReleased) continue
                 holder.isPaused = true
+                cancelHeartbeat(holder)
+                holder.trailingFramePending.set(false)
+                holder.gpuTrailingRunnable?.let { holder.gpuHandler?.removeCallbacks(it) }
+                holder.gpuTrailingRunnable = null
                 holder.captureRunnable?.let { mainHandler.removeCallbacks(it) }
                 try {
                     holder.webView?.onPause()
@@ -1019,6 +1074,7 @@ class BrowserLayerManager(
                     }
                     rescheduleCompatibleCapture(holder)
                 }
+                scheduleHeartbeat(holder)
             }
             updateGlobalTimersState()
         }
@@ -1073,6 +1129,12 @@ class BrowserLayerManager(
         holder.consecutiveBlankCount = 0
         holder.hasAttemptedBlankRecovery = false
         holder.isBlankStuck = false
+        holder.trailingFramePending.set(false)
+        holder.gpuTrailingRunnable?.let { holder.gpuHandler?.removeCallbacks(it) }
+        holder.gpuTrailingRunnable = null
+        holder.lastTrailingBreadcrumbMs.set(-1L)
+        holder.lastHeartbeatBreadcrumbMs.set(-1L)
+        holder.lastHeartbeatFiredMs = 0L
     }
 
     private fun setupPipelineForHolder(holder: BrowserHolder, hasInternalCapture: Boolean) {
@@ -1180,6 +1242,9 @@ class BrowserLayerManager(
 
             if (!holder.isStaged) {
                 publishStats(holder)
+                if (holder.isActiveInScene && !holder.isPaused && !isGloballyPaused) {
+                    scheduleHeartbeat(holder)
+                }
             }
             updateGlobalTimersState()
         } catch (t: Throwable) {
@@ -1211,39 +1276,140 @@ class BrowserLayerManager(
         setupCompatibleWebViewForHolder(holder, hasInternalCapture)
     }
 
-    private fun createGpuImageListener(
+    internal fun createGpuImageListener(
         holder: BrowserHolder,
         expectedWidth: Int,
         expectedHeight: Int
     ) = ImageReader.OnImageAvailableListener { reader ->
-        val image = try {
-            reader.acquireLatestImage()
-        } catch (t: Throwable) {
-            Log.w(TAG, "Browser ${holder.sourceId} acquireLatestImage error: ${t.message}")
-            null
-        } ?: return@OnImageAvailableListener
+        if (holder.isReleased || reader !== holder.imageReader || holder.effectiveRenderMode != RenderMode.GPU) {
+            try {
+                reader.acquireLatestImage()?.close()
+            } catch (_: Throwable) {}
+            return@OnImageAvailableListener
+        }
+        if (holder.isPaused || (isGloballyPaused && !holder.isStaged)) {
+            try {
+                reader.acquireLatestImage()?.close()
+            } catch (_: Throwable) {}
+            return@OnImageAvailableListener
+        }
+
+        val nowMs = clockMs()
+        val minIntervalMs = (1000L / currentStreamTargetFps.coerceIn(MIN_STREAM_FPS, MAX_STREAM_FPS)).coerceAtLeast(16L)
+        val lastAccepted = holder.lastAcceptedFrameMs
+        if (lastAccepted > 0L && (nowMs - lastAccepted) < minIntervalMs) {
+            // Rate limit GPU VirtualDisplay output to active stream FPS without losing the trailing frame
+            val remainingMs = (minIntervalMs - (nowMs - lastAccepted)).coerceAtLeast(1L)
+            scheduleGpuTrailingRecheck(holder, reader, expectedWidth, expectedHeight, remainingMs)
+            return@OnImageAvailableListener
+        }
+
+        if (holder.trailingFramePending.getAndSet(false)) {
+            holder.gpuTrailingRunnable?.let { holder.gpuHandler?.removeCallbacks(it) }
+        }
+
+        acquireAndProcessGpuImage(
+            holder = holder,
+            reader = reader,
+            expectedWidth = expectedWidth,
+            expectedHeight = expectedHeight,
+            isTrailingRescue = false,
+            isHeartbeat = false
+        )
+    }
+
+    private fun scheduleGpuTrailingRecheck(
+        holder: BrowserHolder,
+        reader: ImageReader,
+        expectedWidth: Int,
+        expectedHeight: Int,
+        delayMs: Long
+    ) {
+        val handler = holder.gpuHandler ?: return
+        if (!holder.trailingFramePending.compareAndSet(false, true)) {
+            return
+        }
+        val runnable = holder.gpuTrailingRunnable ?: Runnable {
+            holder.trailingFramePending.set(false)
+            if (holder.isReleased || reader !== holder.imageReader || holder.effectiveRenderMode != RenderMode.GPU) {
+                return@Runnable
+            }
+            if (holder.isPaused || (isGloballyPaused && !holder.isStaged)) {
+                return@Runnable
+            }
+            acquireAndProcessGpuImage(
+                holder = holder,
+                reader = reader,
+                expectedWidth = expectedWidth,
+                expectedHeight = expectedHeight,
+                isTrailingRescue = true,
+                isHeartbeat = false
+            )
+        }.also { holder.gpuTrailingRunnable = it }
+
+        val posted = try {
+            handler.postDelayed(runnable, delayMs.coerceAtLeast(1L))
+        } catch (_: Throwable) {
+            false
+        }
+        if (!posted) {
+            holder.trailingFramePending.set(false)
+        }
+    }
+
+    internal fun acquireAndProcessGpuImage(
+        holder: BrowserHolder,
+        reader: ImageReader,
+        expectedWidth: Int,
+        expectedHeight: Int,
+        isTrailingRescue: Boolean = false,
+        isHeartbeat: Boolean = false
+    ): Boolean {
+        val customAcquirer = gpuFrameAcquirerForTest
+        val frame: GpuFrameData = if (customAcquirer != null) {
+            customAcquirer(reader) ?: return false
+        } else {
+            val image = try {
+                reader.acquireLatestImage()
+            } catch (t: Throwable) {
+                Log.w(TAG, "Browser ${holder.sourceId} acquireLatestImage error: ${t.message}")
+                null
+            } ?: return false
+            val planes = try {
+                image.planes
+            } catch (_: Throwable) {
+                emptyArray()
+            }
+            if (planes.isEmpty()) {
+                try { image.close() } catch (_: Throwable) {}
+                return false
+            }
+            val plane = planes[0]
+            GpuFrameData(
+                width = image.width,
+                height = image.height,
+                pixelStride = plane.pixelStride,
+                rowStride = plane.rowStride,
+                buffer = plane.buffer,
+                onClose = {
+                    try { image.close() } catch (_: Throwable) {}
+                }
+            )
+        }
 
         try {
             if (holder.isReleased || reader !== holder.imageReader || holder.effectiveRenderMode != RenderMode.GPU) {
-                return@OnImageAvailableListener
+                return false
             }
             if (holder.isPaused || (isGloballyPaused && !holder.isStaged)) {
-                return@OnImageAvailableListener
+                return false
             }
+
+            val imgW = frame.width.coerceAtLeast(1)
+            val imgH = frame.height.coerceAtLeast(1)
+            if (imgW != expectedWidth || imgH != expectedHeight) return false
 
             val nowMs = clockMs()
-            val minIntervalMs = (1000L / currentStreamTargetFps.coerceIn(MIN_STREAM_FPS, MAX_STREAM_FPS)).coerceAtLeast(16L)
-            if (holder.lastAcceptedFrameMs > 0L && (nowMs - holder.lastAcceptedFrameMs) < minIntervalMs) {
-                // Rate limit GPU VirtualDisplay output to active stream FPS
-                return@OnImageAvailableListener
-            }
-
-            val planes = image.planes
-            if (planes.isEmpty()) return@OnImageAvailableListener
-            val imgW = image.width.coerceAtLeast(1)
-            val imgH = image.height.coerceAtLeast(1)
-            if (imgW != expectedWidth || imgH != expectedHeight) return@OnImageAvailableListener
-
             val copyStartNs = System.nanoTime()
             val targetBmp: Bitmap? = synchronized(holder.gpuLock) {
                 if (holder.isReleased) return@synchronized null
@@ -1255,10 +1421,12 @@ class BrowserLayerManager(
                     return@synchronized null
                 }
 
-                val plane = planes[0]
-                val buffer = plane.buffer
-                val pixelStride = plane.pixelStride.coerceAtLeast(1)
-                val rowStride = plane.rowStride
+                // Always clear reusable frame buffer to transparent before copying/drawing new frame
+                outBmp.eraseColor(Color.TRANSPARENT)
+
+                val buffer = frame.buffer
+                val pixelStride = frame.pixelStride.coerceAtLeast(1)
+                val rowStride = frame.rowStride
                 val rowPadding = (rowStride - pixelStride * imgW).coerceAtLeast(0)
                 val paddedWidth = imgW + rowPadding / pixelStride
 
@@ -1273,17 +1441,18 @@ class BrowserLayerManager(
                         holder.paddedBuffer = padBmp
                         holder.blitCanvas = Canvas()
                     }
+                    padBmp.eraseColor(Color.TRANSPARENT)
                     padBmp.copyPixelsFromBuffer(buffer)
                     val blitCanvas = holder.blitCanvas ?: Canvas().also { holder.blitCanvas = it }
                     blitCanvas.setBitmap(outBmp)
                     val srcRect = Rect(0, 0, imgW, imgH)
                     val dstRect = Rect(0, 0, imgW, imgH)
-                    blitCanvas.drawBitmap(padBmp, srcRect, dstRect, null)
+                    blitCanvas.drawBitmap(padBmp, srcRect, dstRect, holder.gpuSrcPaint)
                 }
                 outBmp
             }
 
-            if (targetBmp == null || targetBmp.isRecycled) return@OnImageAvailableListener
+            if (targetBmp == null || targetBmp.isRecycled) return false
 
             val drawMs = ((System.nanoTime() - copyStartNs) / 1_000_000f).coerceAtLeast(0f)
             holder.lastAcceptedFrameMs = nowMs
@@ -1297,13 +1466,148 @@ class BrowserLayerManager(
                 CrashReportManager.recordBreadcrumb(TAG, msg)
             }
 
+            if (isTrailingRescue) {
+                recordThrottledTrailingBreadcrumb(holder, nowMs)
+            } else if (isHeartbeat) {
+                recordThrottledHeartbeatBreadcrumb(holder, nowMs, "acquire_image")
+            }
+
             processGpuBitmapFrame(holder, targetBmp, drawMs, nowMs)
+            return true
         } catch (t: Throwable) {
             Log.w(TAG, "GPU ImageReader frame copy error for browser ${holder.sourceId}: ${t.message}")
+            return false
         } finally {
             try {
-                image.close()
+                frame.close()
             } catch (_: Throwable) {}
+        }
+    }
+
+    private fun recordThrottledTrailingBreadcrumb(holder: BrowserHolder, nowMs: Long) {
+        val prev = holder.lastTrailingBreadcrumbMs.get()
+        if ((prev < 0L || (nowMs - prev) >= DIAGNOSTIC_BREADCRUMB_THROTTLE_MS) &&
+            holder.lastTrailingBreadcrumbMs.compareAndSet(prev, nowMs)
+        ) {
+            CrashReportManager.recordBreadcrumb(
+                TAG,
+                "browser=${holder.sourceId} trailing-frame rescued mode=${holder.effectiveRenderMode.name} ${holder.redactedUrl}"
+            )
+        }
+    }
+
+    private fun recordThrottledHeartbeatBreadcrumb(holder: BrowserHolder, nowMs: Long, action: String) {
+        val prev = holder.lastHeartbeatBreadcrumbMs.get()
+        if ((prev < 0L || (nowMs - prev) >= DIAGNOSTIC_BREADCRUMB_THROTTLE_MS) &&
+            holder.lastHeartbeatBreadcrumbMs.compareAndSet(prev, nowMs)
+        ) {
+            CrashReportManager.recordBreadcrumb(
+                TAG,
+                "browser=${holder.sourceId} heartbeat-refresh mode=${holder.effectiveRenderMode.name} action=$action ${holder.redactedUrl}"
+            )
+        }
+    }
+
+    private fun isHolderEligibleForHeartbeat(holder: BrowserHolder): Boolean {
+        return !holder.isReleased &&
+            holder.isActiveInScene &&
+            !holder.isStaged &&
+            !holder.isPaused &&
+            !isGloballyPaused &&
+            activeHolders[holder.sourceId] === holder
+    }
+
+    private fun cancelHeartbeat(holder: BrowserHolder) {
+        holder.heartbeatRunnable?.let { mainHandler.removeCallbacks(it) }
+        holder.heartbeatRunnable = null
+    }
+
+    private fun scheduleHeartbeat(holder: BrowserHolder, delayMs: Long = HEARTBEAT_INTERVAL_MS) {
+        cancelHeartbeat(holder)
+        if (!isHolderEligibleForHeartbeat(holder)) return
+        val runnable = Runnable {
+            holder.heartbeatRunnable = null
+            runHeartbeatCheck(holder)
+        }
+        holder.heartbeatRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs.coerceAtLeast(1L))
+    }
+
+    internal fun runHeartbeatCheck(holder: BrowserHolder) {
+        if (!isHolderEligibleForHeartbeat(holder)) return
+
+        val nowMs = clockMs()
+        val referenceMs = maxOf(holder.lastAcceptedFrameMs, holder.setupStartAtMs)
+        val elapsedSinceFrame = nowMs - referenceMs
+        if (elapsedSinceFrame < HEARTBEAT_INTERVAL_MS) {
+            scheduleHeartbeat(holder, (HEARTBEAT_INTERVAL_MS - elapsedSinceFrame).coerceAtLeast(50L))
+            return
+        }
+
+        val elapsedSinceHeartbeat = nowMs - holder.lastHeartbeatFiredMs
+        if (holder.lastHeartbeatFiredMs > 0L && elapsedSinceHeartbeat < HEARTBEAT_INTERVAL_MS) {
+            scheduleHeartbeat(holder, (HEARTBEAT_INTERVAL_MS - elapsedSinceHeartbeat).coerceAtLeast(50L))
+            return
+        }
+
+        holder.lastHeartbeatFiredMs = nowMs
+
+        if (holder.effectiveRenderMode == RenderMode.GPU) {
+            val reader = holder.imageReader
+            val handler = holder.gpuHandler
+            val (scaledW, scaledH) = computeScaledBitmapSize(holder.width, holder.height, holder.renderQuality)
+            if (reader != null && handler != null) {
+                val posted = try {
+                    handler.post {
+                        if (!isHolderEligibleForHeartbeat(holder) || reader !== holder.imageReader) return@post
+                        val acquired = acquireAndProcessGpuImage(
+                            holder = holder,
+                            reader = reader,
+                            expectedWidth = scaledW,
+                            expectedHeight = scaledH,
+                            isTrailingRescue = false,
+                            isHeartbeat = true
+                        )
+                        if (!acquired) {
+                            runOnMain {
+                                if (!isHolderEligibleForHeartbeat(holder)) return@runOnMain
+                                triggerSafeWebViewRepaint(holder, captureCompatible = false)
+                                recordThrottledHeartbeatBreadcrumb(holder, clockMs(), "repaint_webview")
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {
+                    false
+                }
+                if (!posted) {
+                    triggerSafeWebViewRepaint(holder, captureCompatible = false)
+                    recordThrottledHeartbeatBreadcrumb(holder, nowMs, "repaint_webview")
+                }
+            } else {
+                triggerSafeWebViewRepaint(holder, captureCompatible = false)
+                recordThrottledHeartbeatBreadcrumb(holder, nowMs, "repaint_webview")
+            }
+        } else {
+            triggerSafeWebViewRepaint(holder, captureCompatible = true)
+            recordThrottledHeartbeatBreadcrumb(holder, nowMs, "compatible_repaint")
+        }
+
+        scheduleHeartbeat(holder, HEARTBEAT_INTERVAL_MS)
+    }
+
+    private fun triggerSafeWebViewRepaint(holder: BrowserHolder, captureCompatible: Boolean) {
+        val webView = holder.webView ?: return
+        try {
+            webView.invalidate()
+        } catch (_: Throwable) {}
+        try {
+            webView.evaluateJavascript(
+                "try{if(window.requestAnimationFrame){window.requestAnimationFrame(function(){});}}catch(e){}",
+                null
+            )
+        } catch (_: Throwable) {}
+        if (captureCompatible && holder.effectiveRenderMode == RenderMode.COMPATIBLE) {
+            captureCompatibleFrameOnce(holder)
         }
     }
 
@@ -1420,6 +1724,9 @@ class BrowserLayerManager(
         )
         webView.loadUrl(holder.url)
         rescheduleCompatibleCapture(holder)
+        if (!holder.isStaged && holder.isActiveInScene && !holder.isPaused && !isGloballyPaused) {
+            scheduleHeartbeat(holder)
+        }
         updateGlobalTimersState()
     }
 
@@ -1777,6 +2084,8 @@ class BrowserLayerManager(
             return
         }
 
+        holder.lastAcceptedFrameMs = nowMs
+
         val blankNow = isBitmapMostlyBlankSampled(bitmap)
         if (!blankNow) {
             holder.consecutiveBlankCount = 0
@@ -1811,9 +2120,12 @@ class BrowserLayerManager(
                     }
                 }
             }
-            if (!holder.isBlankStuck) {
-                compositor.updateBrowserFrame(holder.sourceId, bitmap, markReady = holder.pageFinishedAtMs > 0L, screenBlend = false)
-            }
+            compositor.updateBrowserFrame(
+                holder.sourceId,
+                bitmap,
+                markReady = !holder.isBlankStuck && holder.pageFinishedAtMs > 0L,
+                screenBlend = false
+            )
         }
 
         maybeLogPeriodicDiagnostics(holder, nowMs)
@@ -1940,6 +2252,10 @@ class BrowserLayerManager(
      * (used during fallback GPU -> COMPATIBLE or recreate on renderProcessGone).
      */
     private fun teardownRenderResourcesOnly(holder: BrowserHolder) {
+        cancelHeartbeat(holder)
+        holder.trailingFramePending.set(false)
+        holder.gpuTrailingRunnable?.let { holder.gpuHandler?.removeCallbacks(it) }
+        holder.gpuTrailingRunnable = null
         holder.captureRunnable?.let { mainHandler.removeCallbacks(it) }
         holder.captureRunnable = null
         holder.gpuTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }

@@ -39,6 +39,7 @@ class StudioPreferences(private val context: Context) {
         val KEY_DUAL_MIC_ENABLED = booleanPreferencesKey("dual_mic_enabled")
         val KEY_ECHO_CANCELLATION_MODE = stringPreferencesKey("echo_cancellation_mode")
         val KEY_AUDIO_GLITCH_LOG_ENABLED = booleanPreferencesKey("audio_glitch_log_enabled")
+        val KEY_BETA_UPDATES_ENABLED = booleanPreferencesKey("beta_updates_enabled")
         val KEY_INITIAL_PERMISSIONS_PROMPTED = booleanPreferencesKey("initial_permissions_prompted")
         val KEY_THEME_MODE = stringPreferencesKey("app_theme_mode")
         val KEY_AMOLED_BLACK = booleanPreferencesKey("amoled_black_enabled")
@@ -145,6 +146,10 @@ class StudioPreferences(private val context: Context) {
 
     val audioGlitchLogEnabled: Flow<Boolean> = context.studioDataStore.data.map { prefs ->
         prefs[KEY_AUDIO_GLITCH_LOG_ENABLED] ?: isAudioGlitchLogEnabledSync()
+    }
+
+    val betaUpdatesEnabled: Flow<Boolean> = context.studioDataStore.data.map { prefs ->
+        prefs[KEY_BETA_UPDATES_ENABLED] ?: isBetaUpdatesEnabledSync()
     }
 
     val themeMode: Flow<String> = context.studioDataStore.data.map { prefs ->
@@ -472,6 +477,11 @@ class StudioPreferences(private val context: Context) {
             .getBoolean("audio_glitch_log_enabled", true)
     }
 
+    fun isBetaUpdatesEnabledSync(): Boolean {
+        return context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .getBoolean("beta_updates_enabled", false)
+    }
+
     fun getMicVolumeSync(): Float {
         return context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
             .getFloat("mic_volume", 1.0f)
@@ -702,6 +712,18 @@ class StudioPreferences(private val context: Context) {
         saveAudioGlitchLogEnabledSync(enabled)
         context.studioDataStore.edit { prefs ->
             prefs[KEY_AUDIO_GLITCH_LOG_ENABLED] = enabled
+        }
+    }
+
+    fun saveBetaUpdatesEnabledSync(enabled: Boolean) {
+        context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .edit().putBoolean("beta_updates_enabled", enabled).commit()
+    }
+
+    suspend fun setBetaUpdatesEnabled(enabled: Boolean) {
+        saveBetaUpdatesEnabledSync(enabled)
+        context.studioDataStore.edit { prefs ->
+            prefs[KEY_BETA_UPDATES_ENABLED] = enabled
         }
     }
 

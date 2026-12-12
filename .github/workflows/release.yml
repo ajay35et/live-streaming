@@ -61,6 +61,7 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          prerelease: ${{ contains(github.ref_name, '-beta') }}
           files: KU-LIVE.apk
           body: |
             versionCode: ${{ env.VERSION_CODE }}

@@ -17,6 +17,7 @@ import androidx.core.content.FileProvider
 import com.example.BuildConfig
 import com.example.MainActivity
 import com.example.R
+import com.zerolag.livestudio.data.preferences.StudioPreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +36,10 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 class AppUpdateManager private constructor(context: Context) {
 
@@ -42,6 +47,10 @@ class AppUpdateManager private constructor(context: Context) {
         private const val TAG = "AppUpdateManager"
         private const val PREFS_NAME = "ku_live_app_update_prefs"
         private const val KEY_LAST_NOTIFIED_VERSION_CODE = "last_notified_version_code"
+        private const val KEY_POSTPONED_VERSION_CODE = "postponed_version_code"
+        private const val KEY_POSTPONED_DATE = "postponed_date"
+        private const val FOREGROUND_CHECK_THROTTLE_MS = 2 * 60 * 1000L
+        private val DATE_FORMAT_REGEX = Regex("""^\d{4}-\d{2}-\d{2}$""")
 
         const val NOTIFICATION_CHANNEL_ID = "ku_live_app_updates"
         const val NOTIFICATION_ID = 9901
@@ -53,15 +62,26 @@ class AppUpdateManager private constructor(context: Context) {
         private var instance: AppUpdateManager? = null
 
         fun getInstance(context: Context): AppUpdateManager {
-            return instance ?: synchronized(this) {
-                instance ?: AppUpdateManager(context.applicationContext).also { instance = it }
+            val appCtx = context.applicationContext ?: context
+            val existing = instance
+            if (existing != null && existing.appContext === appCtx) {
+                return existing
+            }
+            return synchronized(this) {
+                val current = instance
+                if (current != null && current.appContext === appCtx) {
+                    current
+                } else {
+                    AppUpdateManager(appCtx).also { instance = it }
+                }
             }
         }
     }
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val checkMutex = Mutex()
+    @Volatile
+    private var checkMutex = Mutex()
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val _availableUpdate = MutableStateFlow<AppUpdateInfo?>(null)
@@ -79,6 +99,23 @@ class AppUpdateManager private constructor(context: Context) {
     private val _pendingInstallAfterLive = MutableStateFlow(false)
     val pendingInstallAfterLive: StateFlow<Boolean> = _pendingInstallAfterLive.asStateFlow()
 
+    internal sealed interface ReleaseFetchResult {
+        data class Success(val release: AppUpdateInfo?) : ReleaseFetchResult
+        data object NetworkOrHttpFailure : ReleaseFetchResult
+    }
+
+    @Volatile
+    internal var clockMs: () -> Long = { System.currentTimeMillis() }
+
+    @Volatile
+    internal var releaseFetcherOverride: ((includePrereleases: Boolean) -> ReleaseFetchResult)? = null
+
+    @Volatile
+    private var checkGeneration: Long = 0L
+
+    @Volatile
+    private var lastForegroundCheckStartedAtMs: Long = -1L
+
     @Volatile
     private var dismissedVersionInSession: Int? = null
 
@@ -91,11 +128,29 @@ class AppUpdateManager private constructor(context: Context) {
     private var downloadJob: Job? = null
 
     fun checkNow(
+        force: Boolean = false,
         isStreamActive: Boolean =
             com.zerolag.livestudio.streaming.engine.RtmpStreamEngine
                 .getExistingInstanceOrNull()?.isSessionLive() == true
     ) {
-        checkForUpdatesAsync(fromBackground = false, isStreamActive = isStreamActive)
+        checkForUpdatesAsync(fromBackground = false, isStreamActive = isStreamActive, force = force)
+    }
+
+    fun onBetaUpdatesPreferenceChanged() {
+        val isDownloading = _downloadState.value is AppUpdateDownloadState.Downloading
+        checkGeneration++
+        lastForegroundCheckStartedAtMs = -1L
+        dismissedVersionInSession = null
+        clearPostponedDismissal()
+        if (!isDownloading) {
+            _availableUpdate.value = null
+            _isPopupVisible.value = false
+            _downloadState.value = AppUpdateDownloadState.Idle
+            _pendingInstallAfterPermission.value = false
+            _pendingInstallAfterLive.value = false
+            deferredPopupUntilLiveEnds = false
+        }
+        checkNow(force = true)
     }
 
     fun continuePendingInstall(
@@ -109,42 +164,98 @@ class AppUpdateManager private constructor(context: Context) {
         }
     }
 
-    fun checkForUpdatesAsync(fromBackground: Boolean = false, isStreamActive: Boolean = false) {
+    fun checkForUpdatesAsync(
+        fromBackground: Boolean = false,
+        isStreamActive: Boolean = false,
+        force: Boolean = false
+    ) {
+        if (!fromBackground && !force) {
+            if (checkMutex.isLocked) return
+            val lastStarted = lastForegroundCheckStartedAtMs
+            if (lastStarted >= 0L && (clockMs() - lastStarted) < FOREGROUND_CHECK_THROTTLE_MS) {
+                return
+            }
+        }
         scope.launch {
-            checkForUpdates(fromBackground = fromBackground, isStreamActive = isStreamActive)
+            checkForUpdates(
+                fromBackground = fromBackground,
+                isStreamActive = isStreamActive,
+                force = force
+            )
         }
     }
 
     suspend fun checkForUpdates(
         fromBackground: Boolean,
-        isStreamActive: Boolean
-    ): AppUpdateInfo? = checkMutex.withLock {
-        val fetched = fetchLatestReleaseSafely() ?: return@withLock _availableUpdate.value
-        if (!GitHubReleaseParser.isUpdateAvailable(fetched.versionCode, BuildConfig.VERSION_CODE)) {
-            if (_availableUpdate.value != null) {
-                _availableUpdate.value = null
-                _isPopupVisible.value = false
+        isStreamActive: Boolean,
+        force: Boolean = false
+    ): AppUpdateInfo? {
+        if (!fromBackground && !force && checkMutex.isLocked) {
+            return _availableUpdate.value
+        }
+        return checkMutex.withLock {
+            val nowMs = clockMs()
+            if (!fromBackground && !force) {
+                val lastStarted = lastForegroundCheckStartedAtMs
+                if (lastStarted >= 0L && (nowMs - lastStarted) < FOREGROUND_CHECK_THROTTLE_MS) {
+                    return@withLock _availableUpdate.value
+                }
             }
-            return@withLock null
-        }
-
-        _availableUpdate.value = fetched
-
-        // If a newer version arrived after user dismissed an older version, reset dismissal
-        if (dismissedVersionInSession != null && dismissedVersionInSession != fetched.versionCode) {
-            dismissedVersionInSession = null
-        }
-
-        if (isStreamActive) {
-            deferredPopupUntilLiveEnds = true
-            _isPopupVisible.value = false
-        } else {
-            maybeShowUpdateNotification(fetched)
-            if (!fromBackground && dismissedVersionInSession != fetched.versionCode) {
-                _isPopupVisible.value = true
+            if (!fromBackground) {
+                lastForegroundCheckStartedAtMs = nowMs
             }
+
+            val generationAtStart = checkGeneration
+            val includePrereleases = StudioPreferences(appContext).isBetaUpdatesEnabledSync()
+            val fetchResult = fetchLatestReleaseResult(includePrereleases)
+            if (generationAtStart != checkGeneration) {
+                return@withLock _availableUpdate.value
+            }
+            if (fetchResult is ReleaseFetchResult.NetworkOrHttpFailure) {
+                if (!fromBackground) {
+                    lastForegroundCheckStartedAtMs = -1L
+                }
+                return@withLock _availableUpdate.value
+            }
+
+            val fetched = (fetchResult as ReleaseFetchResult.Success).release
+                ?: return@withLock _availableUpdate.value
+            val isDownloading = _downloadState.value is AppUpdateDownloadState.Downloading
+            if (!GitHubReleaseParser.isUpdateAvailable(fetched.versionCode, BuildConfig.VERSION_CODE)) {
+                clearPostponedDismissal()
+                dismissedVersionInSession = null
+                if (!isDownloading && _availableUpdate.value != null) {
+                    _availableUpdate.value = null
+                    _isPopupVisible.value = false
+                }
+                return@withLock null
+            }
+
+            val alreadyShowingSameVersion = _isPopupVisible.value &&
+                _availableUpdate.value?.versionCode == fetched.versionCode
+            if (_availableUpdate.value != fetched) {
+                _availableUpdate.value = fetched
+            }
+
+            if (dismissedVersionInSession != null && dismissedVersionInSession != fetched.versionCode) {
+                dismissedVersionInSession = null
+            }
+
+            if (isStreamActive) {
+                if (!alreadyShowingSameVersion) {
+                    deferredPopupUntilLiveEnds = true
+                }
+                if (!isDownloading) {
+                    _isPopupVisible.value = false
+                }
+            } else if (!alreadyShowingSameVersion) {
+                maybeShowUpdateNotification(fetched)
+                if (!fromBackground && !isPostponedForToday(fetched.versionCode)) {
+                    _isPopupVisible.value = true
+                }
+            }
+            return@withLock fetched
         }
-        return@withLock fetched
     }
 
     fun onStreamActiveChanged(isStreamActive: Boolean) {
@@ -189,7 +300,14 @@ class AppUpdateManager private constructor(context: Context) {
         _pendingInstallAfterPermission.value = false
         _pendingInstallAfterLive.value = false
         deferredPopupUntilLiveEnds = false
-        dismissedVersionInSession = _availableUpdate.value?.versionCode
+        val versionCode = _availableUpdate.value?.versionCode
+        dismissedVersionInSession = versionCode
+        if (versionCode != null) {
+            prefs.edit()
+                .putInt(KEY_POSTPONED_VERSION_CODE, versionCode)
+                .putString(KEY_POSTPONED_DATE, formatLocalDate(clockMs()))
+                .apply()
+        }
         _isPopupVisible.value = false
     }
 
@@ -355,10 +473,69 @@ class AppUpdateManager private constructor(context: Context) {
         _pendingInstallAfterPermission.value = false
     }
 
-    private fun fetchLatestReleaseSafely(): AppUpdateInfo? {
+    internal fun isPostponedForToday(versionCode: Int): Boolean {
+        val postponedVersion = prefs.getInt(KEY_POSTPONED_VERSION_CODE, -1)
+        if (postponedVersion <= 0 || postponedVersion != versionCode) {
+            return false
+        }
+        val storedDate = prefs.getString(KEY_POSTPONED_DATE, null)?.trim() ?: return false
+        if (!DATE_FORMAT_REGEX.matches(storedDate)) {
+            return false
+        }
+        return storedDate == formatLocalDate(clockMs())
+    }
+
+    private fun clearPostponedDismissal() {
+        prefs.edit()
+            .remove(KEY_POSTPONED_VERSION_CODE)
+            .remove(KEY_POSTPONED_DATE)
+            .apply()
+    }
+
+    private fun formatLocalDate(epochMs: Long): String {
+        val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        formatter.timeZone = TimeZone.getDefault()
+        return formatter.format(Date(epochMs))
+    }
+
+    internal fun resetStateForTesting() {
+        checkGeneration++
+        checkMutex = Mutex()
+        lastForegroundCheckStartedAtMs = -1L
+        dismissedVersionInSession = null
+        deferredPopupUntilLiveEnds = false
+        wasStreamActive = false
+        downloadJob?.cancel()
+        downloadJob = null
+        _availableUpdate.value = null
+        _downloadState.value = AppUpdateDownloadState.Idle
+        _isPopupVisible.value = false
+        _pendingInstallAfterPermission.value = false
+        _pendingInstallAfterLive.value = false
+        releaseFetcherOverride = null
+        clockMs = { System.currentTimeMillis() }
+        prefs.edit().clear().commit()
+    }
+
+    private fun fetchLatestReleaseResult(includePrereleases: Boolean): ReleaseFetchResult {
+        val override = releaseFetcherOverride
+        if (override != null) {
+            return try {
+                override(includePrereleases)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                ReleaseFetchResult.NetworkOrHttpFailure
+            }
+        }
         var connection: HttpURLConnection? = null
         return try {
-            val url = URL(GitHubReleaseParser.LATEST_RELEASE_API_URL)
+            val endpoint = if (includePrereleases) {
+                GitHubReleaseParser.RELEASES_LIST_API_URL
+            } else {
+                GitHubReleaseParser.LATEST_RELEASE_API_URL
+            }
+            val url = URL(endpoint)
             connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = CONNECT_TIMEOUT_MS
@@ -368,12 +545,19 @@ class AppUpdateManager private constructor(context: Context) {
             }
             val code = connection.responseCode
             if (code !in 200..299) {
-                return null
+                return ReleaseFetchResult.NetworkOrHttpFailure
             }
             val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            GitHubReleaseParser.parseLatestReleaseJson(body)
+            val parsed = if (includePrereleases) {
+                GitHubReleaseParser.parseLatestIncludingPrereleasesJson(body)
+            } else {
+                GitHubReleaseParser.parseLatestReleaseJson(body)
+            }
+            ReleaseFetchResult.Success(parsed)
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Throwable) {
-            null
+            ReleaseFetchResult.NetworkOrHttpFailure
         } finally {
             try {
                 connection?.disconnect()
@@ -484,10 +668,15 @@ class AppUpdateManager private constructor(context: Context) {
                 pendingFlags
             )
 
+            val versionLabel = if (info.isPrerelease) {
+                "${info.versionName} Beta"
+            } else {
+                info.versionName
+            }
             val notification = NotificationCompat.Builder(appContext, NOTIFICATION_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_launcher_monochrome)
                 .setContentTitle("Update your app")
-                .setContentText("Version ${info.versionName} is ready to install.")
+                .setContentText("Version $versionLabel is ready to install.")
                 .setAutoCancel(true)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setContentIntent(pendingIntent)
