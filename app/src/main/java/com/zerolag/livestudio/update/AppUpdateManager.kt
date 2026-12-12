@@ -194,6 +194,9 @@ class AppUpdateManager private constructor(context: Context) {
             return _availableUpdate.value
         }
         return checkMutex.withLock {
+            if (_downloadState.value is AppUpdateDownloadState.Downloading) {
+                return@withLock _availableUpdate.value
+            }
             val nowMs = clockMs()
             if (!fromBackground && !force) {
                 val lastStarted = lastForegroundCheckStartedAtMs
@@ -208,7 +211,9 @@ class AppUpdateManager private constructor(context: Context) {
             val generationAtStart = checkGeneration
             val includePrereleases = StudioPreferences(appContext).isBetaUpdatesEnabledSync()
             val fetchResult = fetchLatestReleaseResult(includePrereleases)
-            if (generationAtStart != checkGeneration) {
+            if (generationAtStart != checkGeneration ||
+                _downloadState.value is AppUpdateDownloadState.Downloading
+            ) {
                 return@withLock _availableUpdate.value
             }
             if (fetchResult is ReleaseFetchResult.NetworkOrHttpFailure) {

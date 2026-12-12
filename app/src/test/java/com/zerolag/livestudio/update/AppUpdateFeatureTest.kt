@@ -427,5 +427,46 @@ class AppUpdateFeatureTest {
         assertTrue(StudioPreferences(context).isBetaUpdatesEnabledSync())
         composeRule.onNodeWithTag("beta_updates_switch").assertIsOn()
     }
+
+    @Test
+    fun checkForUpdates_preservesPopupAndAvailableUpdateWhileDownloading() = runBlocking {
+        val currentRemote = BuildConfig.VERSION_CODE + 12
+        val newerRemote = BuildConfig.VERSION_CODE + 20
+        val initialUpdate = AppUpdateInfo(
+            versionCode = currentRemote,
+            versionName = "5.0.0",
+            sha256 = "a".repeat(64),
+            apkDownloadUrl = "https://example.com/v5.apk",
+            whatsNew = "v5"
+        )
+        val newerUpdate = initialUpdate.copy(
+            versionCode = newerRemote,
+            versionName = "5.1.0",
+            apkDownloadUrl = "https://example.com/v5_1.apk"
+        )
+
+        var offerNewer = false
+        manager.releaseFetcherOverride = {
+            AppUpdateManager.ReleaseFetchResult.Success(if (offerNewer) newerUpdate else initialUpdate)
+        }
+        manager.checkForUpdates(fromBackground = false, isStreamActive = false)
+        assertTrue(manager.isPopupVisible.value)
+
+        val dlField = AppUpdateManager::class.java.getDeclaredField("_downloadState")
+        dlField.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        val dlFlow = dlField.get(manager) as kotlinx.coroutines.flow.MutableStateFlow<AppUpdateDownloadState>
+        dlFlow.value = AppUpdateDownloadState.Downloading(
+            progress = 0.4f,
+            bytesDownloaded = 40L,
+            totalBytes = 100L
+        )
+
+        offerNewer = true
+        manager.checkForUpdates(fromBackground = false, isStreamActive = false, force = true)
+        assertEquals(currentRemote, manager.availableUpdate.value?.versionCode)
+        assertTrue(manager.isPopupVisible.value)
+        assertTrue(manager.downloadState.value is AppUpdateDownloadState.Downloading)
+    }
 }
 
