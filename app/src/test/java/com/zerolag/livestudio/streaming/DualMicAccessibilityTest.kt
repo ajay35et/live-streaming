@@ -469,7 +469,7 @@ class DualMicAccessibilityTest {
     }
 
     @Test
-    fun micSilenceRecovery_stepsThroughVoiceRecognitionUnprocessedAndMicWhenDualMicOn(): Unit = runBlocking {
+    fun micSilenceRecovery_retriesCurrentSourceThenFallsBackToMicOncePerSession(): Unit = runBlocking {
         CrashReportManager.clearBreadcrumbs()
         val controller = Robolectric.buildService(LiveStreamService::class.java).create()
         val service = controller.get()
@@ -479,7 +479,7 @@ class DualMicAccessibilityTest {
         val silencedConfigs = listOf(
             LiveStreamService.Companion.RecordingConfigSnapshot(
                 clientAudioSessionId = 101,
-                clientAudioSource = MediaRecorder.AudioSource.MIC,
+                clientAudioSource = MediaRecorder.AudioSource.VOICE_RECOGNITION,
                 isClientSilenced = true
             ),
             LiveStreamService.Companion.RecordingConfigSnapshot(
@@ -517,7 +517,7 @@ class DualMicAccessibilityTest {
             },
             isStillLiveProvider = { true },
             isStillSilencedProvider = { true },
-            currentMicSourceProvider = { MediaRecorder.AudioSource.MIC },
+            currentMicSourceProvider = { MediaRecorder.AudioSource.VOICE_RECOGNITION },
             onOtherAppSilencedUpdated = { silenced -> lastOtherSilenced = silenced }
         )
 
@@ -532,7 +532,7 @@ class DualMicAccessibilityTest {
         assertEquals(
             listOf(
                 MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                MediaRecorder.AudioSource.UNPROCESSED
+                MediaRecorder.AudioSource.MIC
             ),
             attemptedSources
         )
@@ -577,7 +577,7 @@ class DualMicAccessibilityTest {
         assertNull(noJob)
         assertTrue(offAttempts.isEmpty())
 
-        // When Dual Mic is ON and mic recovers after attempt 2, stop before attempt 3 and remember working source
+        // When Dual Mic is ON and mic recovers after attempt 2 (MIC fallback from VOICE_RECOGNITION), stop and remember MIC
         val recoveryAttempts = mutableListOf<Int>()
         var rememberedWorkingSource: Int? = null
         var checkIndex = 0
@@ -595,30 +595,29 @@ class DualMicAccessibilityTest {
                 checkIndex++
                 checkIndex < 2 // Still silenced after attempt 1, recovered after attempt 2
             },
-            currentMicSourceProvider = { MediaRecorder.AudioSource.MIC },
+            currentMicSourceProvider = { MediaRecorder.AudioSource.VOICE_RECOGNITION },
             onWorkingMicSourceRemembered = { rememberedWorkingSource = it }
         )
         assertNotNull(earlyJob)
         earlyJob!!.join()
 
         assertEquals(
-            listOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.UNPROCESSED),
+            listOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC),
             recoveryAttempts
         )
-        assertEquals(MediaRecorder.AudioSource.UNPROCESSED, rememberedWorkingSource)
+        assertEquals(MediaRecorder.AudioSource.MIC, rememberedWorkingSource)
         controller.destroy()
     }
 
     @Test
     fun audioEncoder_recreatesMicHandleAndMaintainsSilenceAndMonotonicPts() {
         var nextSessionId = 500
-        var nextReadBytes = 1024
         val createdSources = mutableListOf<Int>()
         var fakeTimeNs = 1_000_000_000L
 
         val rtmpClient = RtmpClient()
         val encoder = AudioEncoder(
-            sampleRateHz = 44100,
+            sampleRateHz = 48000,
             channelCount = 2,
             bitrateKbps = 128,
             rtmpClient = rtmpClient,
@@ -632,13 +631,7 @@ class DualMicAccessibilityTest {
                     override val audioSessionId: Int = sessionId
                     override val audioSource: Int = audioSource
                     override fun startRecording() {}
-                    override fun read(audioData: ByteArray, offsetInBytes: Int, sizeInBytes: Int): Int {
-                        val toRead = nextReadBytes.coerceAtMost(sizeInBytes)
-                        for (i in 0 until toRead) {
-                            audioData[offsetInBytes + i] = 0x10
-                        }
-                        return toRead
-                    }
+                    override fun read(audioData: ByteArray, offsetInBytes: Int, sizeInBytes: Int): Int = sizeInBytes
                     override fun getTimestamp(outTimestamp: AudioTimestamp, timebase: Int): Int =
                         AudioRecord.ERROR_INVALID_OPERATION
                     override fun stop() {}
@@ -647,11 +640,23 @@ class DualMicAccessibilityTest {
             }
         )
 
-        // Start internal mic handle via reflection of isRecording + createAndStartMicRecordLocked so Robolectric needs no MediaCodec hardware
+        val queuedPtsUs = mutableListOf<Long>()
+        val mockCodec = object : AudioEncoder.AudioCodecBridge {
+            private val inputBuf = java.nio.ByteBuffer.allocateDirect(8192)
+            override fun dequeueInputBuffer(timeoutUs: Long): Int = 0
+            override fun getInputBuffer(index: Int): java.nio.ByteBuffer = inputBuf
+            override fun queueInputBuffer(index: Int, offset: Int, size: Int, presentationTimeUs: Long, flags: Int) {
+                queuedPtsUs.add(presentationTimeUs)
+            }
+            override fun dequeueOutputBuffer(info: MediaCodec.BufferInfo, timeoutUs: Long): Int = MediaCodec.INFO_TRY_AGAIN_LATER
+            override fun getOutputBuffer(index: Int): java.nio.ByteBuffer? = null
+            override fun releaseOutputBuffer(index: Int, render: Boolean) {}
+        }
+
         val isRecordingField = AudioEncoder::class.java.getDeclaredField("isRecording").apply { isAccessible = true }
         val micChannelConfigField = AudioEncoder::class.java.getDeclaredField("micChannelConfig").apply { isAccessible = true }
         val micMinBufField = AudioEncoder::class.java.getDeclaredField("micMinBufferSize").apply { isAccessible = true }
-        micChannelConfigField.setInt(encoder, AudioFormat.CHANNEL_IN_STEREO)
+        micChannelConfigField.setInt(encoder, AudioFormat.CHANNEL_IN_MONO)
         micMinBufField.setInt(encoder, 2048)
         isRecordingField.setBoolean(encoder, true)
 
@@ -662,39 +667,49 @@ class DualMicAccessibilityTest {
 
         encoder.setStreamStartTime(fakeTimeNs)
 
-        val bufferSize = 4096
-        val micBuf = ByteArray(bufferSize)
-        val intBuf = ByteArray(bufferSize)
-        val mixBuf = ByteArray(bufferSize)
-        val bufInfo = MediaCodec.BufferInfo()
-        val ts = AudioTimestamp()
-        val bytesPerFrame = 4
-        val silenceChunk = (((44100 * 20) / 1000) * bytesPerFrame)
+        // 1) Normal mic frames pushed to ring -> fixed 1024-frame block processed
+        encoder.pushMicFrames(ShortArray(1024) { 1200 }, 1024)
+        val bytes1 = encoder.processMixBlock1024(
+            codec = mockCodec,
+            publish = true,
+            nowElapsedNs = fakeTimeNs,
+            micStreamActiveOverride = true,
+            internalStreamActiveOverride = false
+        )
+        assertEquals(4096, bytes1)
+        val pts1 = encoder.getLastAudioPtsMs()
 
-        // 1) Normal mic read
-        val bytes1 = encoder.readMixAndEncodeIteration(micBuf, intBuf, mixBuf, bufInfo, ts, bufferSize, bytesPerFrame, silenceChunk)
-        assertEquals(1024, bytes1)
-        val lastPtsField = AudioEncoder::class.java.getDeclaredField("lastAudioPtsMs").apply { isAccessible = true }
-        val pts1 = lastPtsField.getLong(encoder)
-
-        // 2) Simulated silenced/failing read (returns 0) -> silence fallback keeps continuous frames and advancing PTS
-        nextReadBytes = 0
-        fakeTimeNs += 20_000_000L
-        val bytes2 = encoder.readMixAndEncodeIteration(micBuf, intBuf, mixBuf, bufInfo, ts, bufferSize, bytesPerFrame, silenceChunk)
-        assertEquals(silenceChunk, bytes2)
-        val pts2 = lastPtsField.getLong(encoder)
+        // 2) Underrun / silenced mic -> silence fallback still keeps continuous frames and advancing PTS
+        fakeTimeNs += 21_333_333L
+        val bytes2 = encoder.processMixBlock1024(
+            codec = mockCodec,
+            publish = true,
+            nowElapsedNs = fakeTimeNs,
+            micStreamActiveOverride = true,
+            internalStreamActiveOverride = false
+        )
+        assertEquals(4096, bytes2)
+        val pts2 = encoder.getLastAudioPtsMs()
         assertTrue("PTS must advance monotonically during silence fallback ($pts1 -> $pts2)", pts2 > pts1)
 
         // 3) Recreate with VOICE_RECOGNITION -> new session ID, source updated, monotonic PTS preserved
         assertTrue(encoder.recreateMicAudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION))
         assertEquals(502, encoder.getMicAudioSessionId())
         assertEquals(MediaRecorder.AudioSource.VOICE_RECOGNITION, encoder.getMicAudioSource())
-        nextReadBytes = 1024
-        fakeTimeNs += 20_000_000L
-        val bytes3 = encoder.readMixAndEncodeIteration(micBuf, intBuf, mixBuf, bufInfo, ts, bufferSize, bytesPerFrame, silenceChunk)
-        assertEquals(1024, bytes3)
-        val pts3 = lastPtsField.getLong(encoder)
+        fakeTimeNs += 21_333_333L
+        encoder.pushMicFrames(ShortArray(1024) { 1200 }, 1024)
+        val bytes3 = encoder.processMixBlock1024(
+            codec = mockCodec,
+            publish = true,
+            nowElapsedNs = fakeTimeNs,
+            micStreamActiveOverride = true,
+            internalStreamActiveOverride = false
+        )
+        assertEquals(4096, bytes3)
+        val pts3 = encoder.getLastAudioPtsMs()
         assertTrue("PTS must stay monotonic after AudioRecord recreate ($pts2 -> $pts3)", pts3 > pts2)
+        assertEquals(3, queuedPtsUs.size)
+        assertTrue(queuedPtsUs[0] < queuedPtsUs[1] && queuedPtsUs[1] < queuedPtsUs[2])
 
         assertEquals(listOf(MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_RECOGNITION), createdSources)
         encoder.stop()
@@ -1143,35 +1158,32 @@ class DualMicAccessibilityTest {
             ownSessionIdsProvider = { setOf(801) },
             ownMicSessionIdProvider = { 801 },
             internalSessionIdProvider = { -1 },
+            currentMicSourceProvider = { MediaRecorder.AudioSource.MIC },
             watchdogDispatcher = kotlinx.coroutines.Dispatchers.Unconfined
         )
         assertNotNull(watchdogJob)
         watchdogJob!!.join()
         assertTrue("Expected 5 post-start watchdog polls, got $pollCount", pollCount >= 5)
-        assertTrue(recoveredSources.contains(MediaRecorder.AudioSource.VOICE_RECOGNITION))
+        assertTrue(recoveredSources.contains(MediaRecorder.AudioSource.MIC))
         assertFalse(recoveredSources.contains(MediaRecorder.AudioSource.VOICE_COMMUNICATION))
         controller.destroy()
     }
 
     @Test
-    fun dualMicSourceOrder_prefersVoiceRecognitionThenUnprocessedThenMic_andRemembersSessionWorkingSource() {
+    fun micSourceOrder_respectsConfiguredSourceIndependentOfDualMic_andRemembersSessionWorkingSource() {
         val encoder = AudioEncoder(rtmpClient = RtmpClient())
+        // Default AUTO -> MIC only regardless of Dual Mic flag
         assertEquals(
-            listOf(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                MediaRecorder.AudioSource.UNPROCESSED,
-                MediaRecorder.AudioSource.MIC
-            ),
+            listOf(MediaRecorder.AudioSource.MIC),
             encoder.buildMicSourcePriorityOrder(useDualMicSourceOrder = true)
         )
         assertEquals(
-            listOf(MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_RECOGNITION),
+            listOf(MediaRecorder.AudioSource.MIC),
             encoder.buildMicSourcePriorityOrder(useDualMicSourceOrder = false)
         )
         assertEquals(
             listOf(
                 MediaRecorder.AudioSource.UNPROCESSED,
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
                 MediaRecorder.AudioSource.MIC
             ),
             encoder.buildMicSourcePriorityOrder(
@@ -1195,7 +1207,7 @@ class DualMicAccessibilityTest {
     }
 
     @Test
-    fun dualMicServiceConnectsMidStream_recreatesStaleAudioRecordUsingDualMicPriority() {
+    fun dualMicServiceConnectsMidStream_recreatesStaleAudioRecordUsingConfiguredSource() {
         val createdSources = mutableListOf<Int>()
         val encoder = AudioEncoder(
             rtmpClient = RtmpClient(),
@@ -1217,7 +1229,7 @@ class DualMicAccessibilityTest {
         val isRecordingField = AudioEncoder::class.java.getDeclaredField("isRecording").apply { isAccessible = true }
         val micChannelConfigField = AudioEncoder::class.java.getDeclaredField("micChannelConfig").apply { isAccessible = true }
         val micMinBufField = AudioEncoder::class.java.getDeclaredField("micMinBufferSize").apply { isAccessible = true }
-        micChannelConfigField.setInt(encoder, AudioFormat.CHANNEL_IN_STEREO)
+        micChannelConfigField.setInt(encoder, AudioFormat.CHANNEL_IN_MONO)
         micMinBufField.setInt(encoder, 2048)
         isRecordingField.setBoolean(encoder, true)
 
@@ -1226,6 +1238,7 @@ class DualMicAccessibilityTest {
         assertFalse(encoder.isMicCreatedWithDualMicActive())
 
         val engine = RtmpStreamEngine.getInstance(context)
+        engine.setMicSourcePreference(com.zerolag.livestudio.data.models.MicSourcePreference.VOICE_RECOGNITION)
         val audioEncoderField = RtmpStreamEngine::class.java.getDeclaredField("audioEncoder").apply { isAccessible = true }
         audioEncoderField.set(engine, encoder)
         assertTrue(engine.hasStaleMicForDualMic())
@@ -1427,11 +1440,11 @@ class DualMicAccessibilityTest {
         engine.elapsedMillisProviderForTest = { fakeClockMs }
         engine.micRecreateDebounceMsForTest = 3_000L
 
-        // Connect accessibility service while stream is live -> recreates ONLY mic with VOICE_RECOGNITION first
+        // Connect accessibility service while stream is live -> recreates ONLY mic with configured MIC source
         engine.onDualMicAccessibilityChanged(true)
         kotlinx.coroutines.delay(80L)
         assertEquals(StreamState.LIVE, engine.rtmpClient.streamState.value)
-        assertEquals(MediaRecorder.AudioSource.VOICE_RECOGNITION, createdSources.last())
+        assertEquals(MediaRecorder.AudioSource.MIC, createdSources.last())
         assertTrue(StreamDiagnosticLogger.exportLogText().contains("MIC_RECREATED"))
 
         // Rapid toggle within 3s debounce window -> debounced until elapsed >= 3s (cancelled if toggled again)

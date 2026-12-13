@@ -9,8 +9,11 @@ import androidx.core.content.FileProvider
 import androidx.room.withTransaction
 import com.example.BuildConfig
 import com.zerolag.livestudio.data.database.AppDatabase
+import com.zerolag.livestudio.data.models.AudioMixMode
 import com.zerolag.livestudio.data.models.CanvasMode
+import com.zerolag.livestudio.data.models.DspStrength
 import com.zerolag.livestudio.data.models.EchoCancellationMode
+import com.zerolag.livestudio.data.models.MicSourcePreference
 import com.zerolag.livestudio.data.models.SceneEntity
 import com.zerolag.livestudio.data.models.ScreenLookSettings
 import com.zerolag.livestudio.data.models.ScreenScaleMode
@@ -93,7 +96,13 @@ data class BackupAppSettings(
     val verticalScreenLook: ScreenLookSettings = ScreenLookSettings.DEFAULT,
     val echoCancellationMode: EchoCancellationMode? = null,
     val audioGlitchLogEnabled: Boolean? = null,
-    val micVolume: Float? = null
+    val micVolume: Float? = null,
+    val micSourcePreference: MicSourcePreference? = null,
+    val audioMixMode: AudioMixMode? = null,
+    val micAgcEnabled: Boolean? = null,
+    val micAgcStrength: DspStrength? = null,
+    val micGateEnabled: Boolean? = null,
+    val micGateStrength: DspStrength? = null
 )
 
 @Immutable
@@ -342,6 +351,12 @@ object BackupManager {
                     put("echoCancellationMode", studioPrefs.getEchoCancellationModeSync().id)
                     put("audioGlitchLogEnabled", studioPrefs.isAudioGlitchLogEnabledSync())
                     put("micVolume", studioPrefs.getMicVolumeSync().toDouble())
+                    put("micSourcePreference", studioPrefs.getMicSourcePreferenceSync().id)
+                    put("audioMixMode", studioPrefs.getAudioMixModeSync().id)
+                    put("micAgcEnabled", studioPrefs.isMicAgcEnabledSync())
+                    put("micAgcStrength", studioPrefs.getMicAgcStrengthSync().id)
+                    put("micGateEnabled", studioPrefs.isMicGateEnabledSync())
+                    put("micGateStrength", studioPrefs.getMicGateStrengthSync().id)
                     val landscapeLook = studioPrefs.getScreenLookSettingsForCanvasSync(CanvasMode.LANDSCAPE)
                     put(
                         "landscapeScreenLook",
@@ -543,8 +558,8 @@ object BackupManager {
             val validFps = if (rawFps in listOf(30, 60)) rawFps else 30
             val rawBitrate = p.optInt("bitrate", 4500).coerceIn(500, 25000)
             val audioBitrate = p.optInt("audioBitrateKbps", 128).coerceIn(64, 320)
-            val audioSampleRate = p.optInt("audioSampleRateHz", 44100).let {
-                if (it == 48000 || it == 44100) it else 44100
+            val audioSampleRate = p.optInt("audioSampleRateHz", 48000).let {
+                if (it == 48000 || it == 44100) it else 48000
             }
             BackupProfileSettings(
                 resolution = validRes,
@@ -602,7 +617,7 @@ object BackupManager {
                 landscapeScreenLook = parseScreenLook("landscapeScreenLook"),
                 verticalScreenLook = parseScreenLook("verticalScreenLook"),
                 echoCancellationMode = if (s.has("echoCancellationMode")) {
-                    EchoCancellationMode.fromString(s.optString("echoCancellationMode", EchoCancellationMode.OFF.id))
+                    EchoCancellationMode.fromString(s.optString("echoCancellationMode", EchoCancellationMode.STANDARD.id))
                 } else {
                     null
                 },
@@ -612,10 +627,24 @@ object BackupManager {
                     null
                 },
                 micVolume = if (s.has("micVolume")) {
-                    s.optDouble("micVolume", 1.0).toFloat().coerceIn(0f, 3f)
+                    s.optDouble("micVolume", 1.0).toFloat().coerceIn(0f, 2f)
                 } else {
                     null
-                }
+                },
+                micSourcePreference = if (s.has("micSourcePreference")) {
+                    MicSourcePreference.fromString(s.optString("micSourcePreference", MicSourcePreference.AUTO.id))
+                } else {
+                    null
+                },
+                audioMixMode = if (s.has("audioMixMode")) {
+                    AudioMixMode.fromString(s.optString("audioMixMode", AudioMixMode.MIX.id))
+                } else {
+                    null
+                },
+                micAgcEnabled = if (s.has("micAgcEnabled")) s.optBoolean("micAgcEnabled", true) else null,
+                micAgcStrength = if (s.has("micAgcStrength")) DspStrength.fromString(s.optString("micAgcStrength", DspStrength.MEDIUM.id)) else null,
+                micGateEnabled = if (s.has("micGateEnabled")) s.optBoolean("micGateEnabled", true) else null,
+                micGateStrength = if (s.has("micGateStrength")) DspStrength.fromString(s.optString("micGateStrength", DspStrength.MEDIUM.id)) else null
             )
         }
 
@@ -784,6 +813,12 @@ object BackupManager {
             settings.echoCancellationMode?.let { studioPrefs.setEchoCancellationMode(it) }
             settings.audioGlitchLogEnabled?.let { studioPrefs.setAudioGlitchLogEnabled(it) }
             settings.micVolume?.let { studioPrefs.setMicVolume(it) }
+            settings.micSourcePreference?.let { studioPrefs.setMicSourcePreference(it) }
+            settings.audioMixMode?.let { studioPrefs.setAudioMixMode(it) }
+            settings.micAgcEnabled?.let { studioPrefs.setMicAgcEnabled(it) }
+            settings.micAgcStrength?.let { studioPrefs.setMicAgcStrength(it) }
+            settings.micGateEnabled?.let { studioPrefs.setMicGateEnabled(it) }
+            settings.micGateStrength?.let { studioPrefs.setMicGateStrength(it) }
             studioPrefs.setScreenLookSettingsForCanvas(CanvasMode.LANDSCAPE, settings.landscapeScreenLook)
             studioPrefs.setScreenLookSettingsForCanvas(CanvasMode.VERTICAL, settings.verticalScreenLook)
         }
@@ -795,6 +830,12 @@ object BackupManager {
                     settings.echoCancellationMode?.let { engine.setEchoCancellationMode(it) }
                     settings.audioGlitchLogEnabled?.let { engine.setAudioGlitchLogEnabled(it) }
                     settings.micVolume?.let { engine.setMicVolume(it) }
+                    settings.micSourcePreference?.let { engine.setMicSourcePreference(it) }
+                    settings.audioMixMode?.let { engine.setAudioMixMode(it) }
+                    settings.micAgcEnabled?.let { engine.setMicAgcEnabled(it) }
+                    settings.micAgcStrength?.let { engine.setMicAgcStrength(it) }
+                    settings.micGateEnabled?.let { engine.setMicGateEnabled(it) }
+                    settings.micGateStrength?.let { engine.setMicGateStrength(it) }
                     engine.compositor.showOverlayInStream = settings.showOverlayInStream
                     val activeModeAfterImport = studioPrefs.getActiveCanvasModeSync()
                     val activeScaleAfterImport = if (activeModeAfterImport == CanvasMode.VERTICAL) {

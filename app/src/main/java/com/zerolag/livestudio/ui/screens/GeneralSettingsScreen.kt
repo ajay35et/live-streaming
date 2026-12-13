@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Science
@@ -60,6 +61,7 @@ import com.example.ui.theme.KuTheme
 import com.example.ui.theme.KuThemeMode
 import com.zerolag.livestudio.data.models.CanvasMode
 import com.zerolag.livestudio.data.models.EchoCancellationMode
+import com.zerolag.livestudio.data.models.MicSourcePreference
 import com.zerolag.livestudio.data.models.ScreenScaleMode
 import com.zerolag.livestudio.data.models.StreamState
 import com.zerolag.livestudio.data.preferences.StudioPreferences
@@ -225,6 +227,10 @@ fun GeneralSettingsScreen(
 
                 item(key = "dual_mic") {
                     DualMicCard()
+                }
+
+                item(key = "mic_source") {
+                    MicSourceSettingCard()
                 }
 
                 item(key = "echo_cancellation") {
@@ -1053,6 +1059,87 @@ private fun VideoBitrateModeCard() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun MicSourceSettingCard() {
+    val colors = KuTheme.colors
+    val context = LocalContext.current
+    val studioPrefs = remember(context) { StudioPreferences(context) }
+    val micSource by studioPrefs.micSourcePreference.collectAsStateWithLifecycle(
+        initialValue = studioPrefs.getMicSourcePreferenceSync()
+    )
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .testTag("mic_source_card"),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = "Mic source",
+                    tint = colors.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Mic source",
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    Text(
+                        text = "Choose Android audio input source. Auto uses standard MIC and falls back only if silenced.",
+                        color = colors.textMuted,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                MicSourcePreference.entries.forEach { pref ->
+                    key(pref.id) {
+                        val selected = micSource == pref
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                RtmpStreamEngine.getInstance(context).setMicSourcePreference(pref)
+                            },
+                            label = {
+                                Text(
+                                    text = pref.label,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = colors.primary,
+                                selectedLabelColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("mic_source_option_${pref.id.lowercase()}")
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun EchoCancellationSettingCard() {
     val colors = KuTheme.colors
     val context = LocalContext.current
@@ -1089,7 +1176,7 @@ private fun EchoCancellationSettingCard() {
                         fontSize = 14.sp
                     )
                     Text(
-                        text = "Experimental. Reduces echo of teammates' voice. May slightly affect your voice.",
+                        text = "Experimental. Reduces echo of teammates' voice. May slightly affect your voice. Use earphones for the cleanest voice.",
                         color = colors.textMuted,
                         fontSize = 11.sp
                     )

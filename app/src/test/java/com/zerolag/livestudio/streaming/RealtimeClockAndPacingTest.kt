@@ -15,7 +15,7 @@ import java.net.Socket
 import java.util.concurrent.atomic.AtomicLong
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [36])
 class RealtimeClockAndPacingTest {
 
     @Test

@@ -37,15 +37,27 @@ class StreamViewModel(application: Application) : AndroidViewModel(application) 
     // Real Audio Mixer Levels and Controls
     val micLevel: StateFlow<Float> = engine.micLevel
     val internalAudioLevel: StateFlow<Float> = engine.internalAudioLevel
+    val finalMixLevel: StateFlow<Float> = engine.finalMixLevel
+    val internalUnexpectedSilenceWarning: StateFlow<Boolean> = engine.internalUnexpectedSilenceWarning
     val isMicMuted: StateFlow<Boolean> = engine.isMicMuted
     val micVolume: StateFlow<Float> = engine.micVolume
     val isInternalMuted: StateFlow<Boolean> = engine.isInternalMuted
     val internalVolume: StateFlow<Float> = engine.internalVolume
+    val audioMixMode: StateFlow<AudioMixMode> = engine.audioMixMode
+    val micAgcEnabled: StateFlow<Boolean> = engine.micAgcEnabled
+    val micAgcStrength: StateFlow<DspStrength> = engine.micAgcStrength
+    val micGateEnabled: StateFlow<Boolean> = engine.micGateEnabled
+    val micGateStrength: StateFlow<DspStrength> = engine.micGateStrength
 
     fun setMicVolume(vol: Float) = engine.setMicVolume(vol)
     fun setMicMuted(muted: Boolean) = engine.setMicMuted(muted)
     fun setInternalVolume(vol: Float) = engine.setInternalVolume(vol)
     fun setInternalMuted(muted: Boolean) = engine.setInternalMuted(muted)
+    fun setAudioMixMode(mode: AudioMixMode) = engine.setAudioMixMode(mode)
+    fun setMicAgcEnabled(enabled: Boolean) = engine.setMicAgcEnabled(enabled)
+    fun setMicAgcStrength(strength: DspStrength) = engine.setMicAgcStrength(strength)
+    fun setMicGateEnabled(enabled: Boolean) = engine.setMicGateEnabled(enabled)
+    fun setMicGateStrength(strength: DspStrength) = engine.setMicGateStrength(strength)
 
     private val _decryptedKey = MutableStateFlow("")
     val decryptedKey: StateFlow<String> = _decryptedKey.asStateFlow()

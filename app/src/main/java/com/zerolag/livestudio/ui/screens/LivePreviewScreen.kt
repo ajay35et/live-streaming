@@ -568,7 +568,10 @@ private fun LiveUptimeBannerCard(
 private fun LiveMicLevelCard(engine: RtmpStreamEngine) {
     val colors = KuTheme.colors
     val micLevel by engine.micLevel.collectAsStateWithLifecycle()
+    val internalLevel by engine.internalAudioLevel.collectAsStateWithLifecycle()
     val isMicMuted by engine.isMicMuted.collectAsStateWithLifecycle()
+    val isInternalMuted by engine.isInternalMuted.collectAsStateWithLifecycle()
+    val internalSilenceWarning by engine.internalUnexpectedSilenceWarning.collectAsStateWithLifecycle()
 
     Card(
         modifier = Modifier
@@ -578,11 +581,27 @@ private fun LiveMicLevelCard(engine: RtmpStreamEngine) {
         colors = CardDefaults.cardColors(containerColor = colors.surface),
         shape = RoundedCornerShape(16.dp)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             AudioLevelMeter(
                 level = if (isMicMuted) 0f else micLevel,
                 label = if (isMicMuted) "Mic Level (Muted)" else "Mic Level"
             )
+            AudioLevelMeter(
+                level = if (isInternalMuted) 0f else internalLevel,
+                label = if (isInternalMuted) "Game audio (Muted)" else "Game audio"
+            )
+            if (internalSilenceWarning) {
+                Text(
+                    text = "Game audio may be routed to a path Android cannot capture (in-game voice chat). Use speaker mode or check game audio settings.",
+                    color = colors.warningOrange,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.testTag("live_preview_internal_silence_warning")
+                )
+            }
         }
     }
 }

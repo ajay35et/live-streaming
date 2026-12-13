@@ -214,7 +214,7 @@ class RemoteControlServer internal constructor(
             .put("justReconnectedMessage", reconnectStatus.justReconnectedMessage ?: JSONObject.NULL)
             .put("paused", engine.isPaused.value)
             .put("micMuted", engine.isMicMuted.value)
-            .put("micVolume", (engine.micVolume.value * 100f).roundToInt().coerceIn(0, 300))
+            .put("micVolume", (engine.micVolume.value * 100f).roundToInt().coerceIn(0, 200))
             .put("gameVolume", (engine.internalVolume.value * 100f).roundToInt().coerceIn(0, 100))
             .put("scenes", scenesArray)
             .put("activeSceneId", activeSceneId ?: JSONObject.NULL)
@@ -304,6 +304,7 @@ class RemoteControlServer internal constructor(
 
         val micLevel = ((engine.micLevel.value.coerceIn(0f, 1f) * 1000f).roundToInt() / 1000.0)
         val gameLevel = ((engine.internalAudioLevel.value.coerceIn(0f, 1f) * 1000f).roundToInt() / 1000.0)
+        val finalMixLevel = ((engine.finalMixLevel.value.coerceIn(0f, 1f) * 1000f).roundToInt() / 1000.0)
 
         val activeMode = StudioPreferences(context).getActiveCanvasModeSync()
 
@@ -348,6 +349,7 @@ class RemoteControlServer internal constructor(
                 JSONObject()
                     .put("micLevel", micLevel)
                     .put("gameLevel", gameLevel)
+                    .put("finalMixLevel", finalMixLevel)
             )
     }
 
@@ -504,7 +506,7 @@ class RemoteControlServer internal constructor(
         if (!body.has("value")) {
             return jsonResponse(Response.Status.BAD_REQUEST, JSONObject().put("error", "Missing volume value"))
         }
-        val value = body.getInt("value").coerceIn(0, 300)
+        val value = body.getInt("value").coerceIn(0, 200)
         val engine = RtmpStreamEngine.getInstance(context)
         runOnMainThread {
             engine.setMicVolume(value / 100f)

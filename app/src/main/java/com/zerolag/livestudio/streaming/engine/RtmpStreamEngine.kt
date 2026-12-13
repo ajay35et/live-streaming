@@ -17,8 +17,11 @@ import android.os.SystemClock
 import android.util.Log
 import com.example.BuildConfig
 import com.zerolag.livestudio.data.models.AudioEffectAttachStatus
+import com.zerolag.livestudio.data.models.AudioMixMode
 import com.zerolag.livestudio.data.models.CanvasMode
+import com.zerolag.livestudio.data.models.DspStrength
 import com.zerolag.livestudio.data.models.EchoCancellationMode
+import com.zerolag.livestudio.data.models.MicSourcePreference
 import com.zerolag.livestudio.data.models.ScreenLookSettings
 import com.zerolag.livestudio.data.models.ScreenScaleMode
 import com.zerolag.livestudio.data.models.SourceEntity
@@ -201,7 +204,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         val currentMicSource: String = "MIC",
         val recoveryAttempts: Int = 0,
         val usedVoiceRecognitionFallback: Boolean = false,
-        val echoCancellationMode: EchoCancellationMode = EchoCancellationMode.OFF,
+        val echoCancellationMode: EchoCancellationMode = EchoCancellationMode.STANDARD,
         val aecStatus: AudioEffectAttachStatus = AudioEffectAttachStatus.NOT_AVAILABLE,
         val nsStatus: AudioEffectAttachStatus = AudioEffectAttachStatus.NOT_AVAILABLE
     )
@@ -315,8 +318,34 @@ class RtmpStreamEngine private constructor(private val context: Context) {
     private val _internalAudioLevel = MutableStateFlow(0f)
     val internalAudioLevel: StateFlow<Float> = _internalAudioLevel.asStateFlow()
 
+    private val _finalMixLevel = MutableStateFlow(0f)
+    val finalMixLevel: StateFlow<Float> = _finalMixLevel.asStateFlow()
+
+    private val _internalUnexpectedSilenceWarning = MutableStateFlow(false)
+    val internalUnexpectedSilenceWarning: StateFlow<Boolean> = _internalUnexpectedSilenceWarning.asStateFlow()
+
+    private val _audioMixMode = MutableStateFlow(studioPrefs.getAudioMixModeSync())
+    val audioMixMode: StateFlow<AudioMixMode> = _audioMixMode.asStateFlow()
+
+    private val _micSourcePreference = MutableStateFlow(studioPrefs.getMicSourcePreferenceSync())
+    val micSourcePreference: StateFlow<MicSourcePreference> = _micSourcePreference.asStateFlow()
+
+    private val _micAgcEnabled = MutableStateFlow(studioPrefs.isMicAgcEnabledSync())
+    val micAgcEnabled: StateFlow<Boolean> = _micAgcEnabled.asStateFlow()
+
+    private val _micAgcStrength = MutableStateFlow(studioPrefs.getMicAgcStrengthSync())
+    val micAgcStrength: StateFlow<DspStrength> = _micAgcStrength.asStateFlow()
+
+    private val _micGateEnabled = MutableStateFlow(studioPrefs.isMicGateEnabledSync())
+    val micGateEnabled: StateFlow<Boolean> = _micGateEnabled.asStateFlow()
+
+    private val _micGateStrength = MutableStateFlow(studioPrefs.getMicGateStrengthSync())
+    val micGateStrength: StateFlow<DspStrength> = _micGateStrength.asStateFlow()
+
     private var micLevelJob: Job? = null
     private var internalAudioLevelJob: Job? = null
+    private var finalMixLevelJob: Job? = null
+    private var internalSilenceJob: Job? = null
     private var audioEffectStatusJob: Job? = null
 
     fun onTrimMemory(level: Int) {
@@ -409,7 +438,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
             echoMode = studioPrefs.getEchoCancellationModeSync(),
             aecStatus = ae?.aecStatus?.value ?: diag.aecStatus,
             nsStatus = ae?.nsStatus?.value ?: diag.nsStatus,
-            micVolumePercent = (_micVolume.value * 100f).roundToInt().coerceIn(0, 300),
+            micVolumePercent = (_micVolume.value * 100f).roundToInt().coerceIn(0, 200),
             internalVolumePercent = (_internalVolume.value * 100f).roundToInt().coerceIn(0, 100),
             audioRoute = AudioGlitchLogger.resolveAudioRoute(context),
             dualMicState = buildDualMicStateLabel()
@@ -454,13 +483,76 @@ class RtmpStreamEngine private constructor(private val context: Context) {
     }
 
     fun setMicVolume(vol: Float) {
-        val clamped = vol.coerceIn(0f, 3f)
+        val clamped = vol.coerceIn(0f, 2f)
         _micVolume.value = clamped
         audioEncoder?.setMicVolume(clamped)
-        AudioGlitchLogger.updateContext(micVolumePercent = (clamped * 100f).roundToInt().coerceIn(0, 300))
+        AudioGlitchLogger.updateContext(micVolumePercent = (clamped * 100f).roundToInt().coerceIn(0, 200))
         studioPrefs.saveMicVolumeSync(clamped)
         scope.launch(Dispatchers.IO) {
             studioPrefs.setMicVolume(clamped)
+        }
+    }
+
+    fun setMicSourcePreference(pref: MicSourcePreference) {
+        _micSourcePreference.value = pref
+        audioEncoder?.setMicSourcePreference(pref)
+        studioPrefs.saveMicSourcePreferenceSync(pref)
+        scope.launch(Dispatchers.IO) {
+            studioPrefs.setMicSourcePreference(pref)
+        }
+        if (isSessionLive() && audioEncoder != null) {
+            sessionWorkingMicSource = pref.androidAudioSource()
+            val useDual = studioPrefs.isDualMicEnabledSync() &&
+                com.example.DualMicAccessibilityService.isServiceConnected.value
+            scheduleDebouncedMicRecreate(
+                reason = "mic_source_${pref.id}",
+                useDualMicSources = useDual
+            )
+        }
+    }
+
+    fun setAudioMixMode(mode: AudioMixMode) {
+        _audioMixMode.value = mode
+        audioEncoder?.setAudioMixMode(mode)
+        studioPrefs.saveAudioMixModeSync(mode)
+        scope.launch(Dispatchers.IO) {
+            studioPrefs.setAudioMixMode(mode)
+        }
+    }
+
+    fun setMicAgcEnabled(enabled: Boolean) {
+        _micAgcEnabled.value = enabled
+        audioEncoder?.setMicAgcEnabled(enabled)
+        studioPrefs.saveMicAgcEnabledSync(enabled)
+        scope.launch(Dispatchers.IO) {
+            studioPrefs.setMicAgcEnabled(enabled)
+        }
+    }
+
+    fun setMicAgcStrength(strength: DspStrength) {
+        _micAgcStrength.value = strength
+        audioEncoder?.setMicAgcStrength(strength)
+        studioPrefs.saveMicAgcStrengthSync(strength)
+        scope.launch(Dispatchers.IO) {
+            studioPrefs.setMicAgcStrength(strength)
+        }
+    }
+
+    fun setMicGateEnabled(enabled: Boolean) {
+        _micGateEnabled.value = enabled
+        audioEncoder?.setMicGateEnabled(enabled)
+        studioPrefs.saveMicGateEnabledSync(enabled)
+        scope.launch(Dispatchers.IO) {
+            studioPrefs.setMicGateEnabled(enabled)
+        }
+    }
+
+    fun setMicGateStrength(strength: DspStrength) {
+        _micGateStrength.value = strength
+        audioEncoder?.setMicGateStrength(strength)
+        studioPrefs.saveMicGateStrengthSync(strength)
+        scope.launch(Dispatchers.IO) {
+            studioPrefs.setMicGateStrength(strength)
         }
     }
 
@@ -1313,14 +1405,10 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         val ae = audioEncoder ?: return null
         if (!isSessionLive()) return null
         val prevSource = getMicAudioSourceName()
-        val sources = if (useDualMicSources) {
-            ae.buildMicSourcePriorityOrder(
-                useDualMicSourceOrder = true,
-                preferredMicSource = sessionWorkingMicSource
-            )
-        } else {
-            ae.buildMicSourcePriorityOrder(useDualMicSourceOrder = false)
-        }
+        val sources = ae.buildMicSourcePriorityOrder(
+            useDualMicSourceOrder = useDualMicSources,
+            preferredMicSource = sessionWorkingMicSource ?: _micSourcePreference.value.androidAudioSource()
+        )
         val chosen = ae.recreateMicWithPriorityOrder(sources, dualMicActive = useDualMicSources)
         if (chosen != null) {
             if (useDualMicSources) {
@@ -1434,7 +1522,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         browserLayerManager.updateStreamFps(renderTargetFps)
         if (rtmpClient.isSessionPublishing()) {
             val (w, h) = _canvasDimensions.value
-            val sampleRate = _currentProfile.value?.audioSampleRateHz ?: 44100
+            val sampleRate = _currentProfile.value?.audioSampleRateHz ?: 48000
             rtmpClient.sendOnMetaData(w, h, renderTargetFps, targetBitrateKbps, sampleRate)
         }
     }
@@ -1750,6 +1838,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         }
 
         val echoMode = studioPrefs.getEchoCancellationModeSync()
+        val micSourcePref = studioPrefs.getMicSourcePreferenceSync()
         val createdAudio = AudioEncoder(
             sampleRateHz = profile.audioSampleRateHz,
             channelCount = 2,
@@ -1757,7 +1846,13 @@ class RtmpStreamEngine private constructor(private val context: Context) {
             rtmpClient = rtmpClient,
             mediaProjection = mediaProjection
         ).apply {
+            setMicSourcePreference(micSourcePref)
             setEchoCancellationMode(echoMode)
+            setAudioMixMode(_audioMixMode.value)
+            setMicAgcEnabled(_micAgcEnabled.value)
+            setMicAgcStrength(_micAgcStrength.value)
+            setMicGateEnabled(_micGateEnabled.value)
+            setMicGateStrength(_micGateStrength.value)
             setMicVolume(_micVolume.value)
             setMicMuted(_isMicMuted.value)
             setInternalVolume(_internalVolume.value)
@@ -1772,7 +1867,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
             com.example.DualMicAccessibilityService.isServiceConnected.value
         val aInit = createdAudio.start(
             useDualMicSourceOrder = dualMicActive,
-            preferredMicSource = if (dualMicActive) sessionWorkingMicSource else null
+            preferredMicSource = sessionWorkingMicSource ?: micSourcePref.androidAudioSource()
         )
         if (!aInit) {
             Log.e(TAG, "Audio encoder failed to initialize!")
@@ -1885,7 +1980,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
 
         if (decision.targetFps != prevFps && rtmpClient.isSessionPublishing()) {
             val (w, h) = _canvasDimensions.value
-            val sampleRate = _currentProfile.value?.audioSampleRateHz ?: 44100
+            val sampleRate = _currentProfile.value?.audioSampleRateHz ?: 48000
             rtmpClient.sendOnMetaData(w, h, decision.targetFps, effectiveBitrate, sampleRate)
         }
 
@@ -1960,6 +2055,23 @@ class RtmpStreamEngine private constructor(private val context: Context) {
                     lastEmitMs = now
                     _internalAudioLevel.value = level
                 }
+            }
+        }
+        finalMixLevelJob?.cancel()
+        finalMixLevelJob = scope.launch(Dispatchers.Default) {
+            var lastEmitMs = 0L
+            encoder.finalMixLevel.collect { level ->
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastEmitMs >= 500L || (level == 0f && _finalMixLevel.value != 0f)) {
+                    lastEmitMs = now
+                    _finalMixLevel.value = level
+                }
+            }
+        }
+        internalSilenceJob?.cancel()
+        internalSilenceJob = scope.launch(Dispatchers.Default) {
+            encoder.internalUnexpectedSilence.collect { silent ->
+                _internalUnexpectedSilenceWarning.value = silent
             }
         }
         audioEffectStatusJob?.cancel()
@@ -2131,7 +2243,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
                 rtmpClient.diagnostics.value.lastAudioTimestampMs,
                 0L
             )
-            val sampleRate = audioEncoder?.getSampleRateHz() ?: _currentProfile.value?.audioSampleRateHz ?: 44100
+            val sampleRate = audioEncoder?.getSampleRateHz() ?: _currentProfile.value?.audioSampleRateHz ?: 48000
             val channels = audioEncoder?.getChannelCount() ?: 2
             val audioBitrate = audioEncoder?.getBitrateKbps() ?: _currentProfile.value?.audioBitrateKbps ?: 128
 
@@ -2141,6 +2253,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
             } catch (_: Exception) {}
 
             val echoMode = studioPrefs.getEchoCancellationModeSync()
+            val micSourcePref = studioPrefs.getMicSourcePreferenceSync()
             val newAudio = AudioEncoder(
                 sampleRateHz = sampleRate,
                 channelCount = channels,
@@ -2148,7 +2261,13 @@ class RtmpStreamEngine private constructor(private val context: Context) {
                 rtmpClient = rtmpClient,
                 mediaProjection = mediaProjection
             ).apply {
+                setMicSourcePreference(micSourcePref)
                 setEchoCancellationMode(echoMode)
+                setAudioMixMode(_audioMixMode.value)
+                setMicAgcEnabled(_micAgcEnabled.value)
+                setMicAgcStrength(_micAgcStrength.value)
+                setMicGateEnabled(_micGateEnabled.value)
+                setMicGateStrength(_micGateStrength.value)
                 setMicVolume(_micVolume.value)
                 setMicMuted(_isMicMuted.value)
                 setInternalVolume(_internalVolume.value)
@@ -2158,7 +2277,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
                 com.example.DualMicAccessibilityService.isServiceConnected.value
             val aStarted = newAudio.start(
                 useDualMicSourceOrder = dualMicActive,
-                preferredMicSource = if (dualMicActive) sessionWorkingMicSource else null
+                preferredMicSource = sessionWorkingMicSource ?: micSourcePref.androidAudioSource()
             )
             audioEncoder = newAudio
             attachAudioLevelCollectors(newAudio)
@@ -2433,8 +2552,14 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         micLevelJob = null
         internalAudioLevelJob?.cancel()
         internalAudioLevelJob = null
+        finalMixLevelJob?.cancel()
+        finalMixLevelJob = null
+        internalSilenceJob?.cancel()
+        internalSilenceJob = null
         audioEffectStatusJob?.cancel()
         audioEffectStatusJob = null
+        _finalMixLevel.value = 0f
+        _internalUnexpectedSilenceWarning.value = false
         screenCaptureManager.stopScreenCapture()
         compositor.clearScreenFrame()
         compositor.isScreenCaptureInterrupted = false
@@ -2564,8 +2689,14 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         micLevelJob = null
         internalAudioLevelJob?.cancel()
         internalAudioLevelJob = null
+        finalMixLevelJob?.cancel()
+        finalMixLevelJob = null
+        internalSilenceJob?.cancel()
+        internalSilenceJob = null
         audioEffectStatusJob?.cancel()
         audioEffectStatusJob = null
+        _finalMixLevel.value = 0f
+        _internalUnexpectedSilenceWarning.value = false
 
         audioEncoder?.stopPublishing()
 

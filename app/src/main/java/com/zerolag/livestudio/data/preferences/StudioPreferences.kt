@@ -7,8 +7,11 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.zerolag.livestudio.data.models.AudioMixMode
 import com.zerolag.livestudio.data.models.CanvasMode
+import com.zerolag.livestudio.data.models.DspStrength
 import com.zerolag.livestudio.data.models.EchoCancellationMode
+import com.zerolag.livestudio.data.models.MicSourcePreference
 import com.zerolag.livestudio.data.models.ScreenLookSettings
 import com.zerolag.livestudio.data.models.ScreenScaleMode
 import kotlinx.coroutines.flow.Flow
@@ -47,6 +50,12 @@ class StudioPreferences(private val context: Context) {
         val KEY_INTERNAL_VOLUME = floatPreferencesKey("internal_volume")
         val KEY_MIC_MUTED = booleanPreferencesKey("mic_muted")
         val KEY_INTERNAL_MUTED = booleanPreferencesKey("internal_muted")
+        val KEY_MIC_SOURCE = stringPreferencesKey("mic_source")
+        val KEY_AUDIO_MIX_MODE = stringPreferencesKey("audio_mix_mode")
+        val KEY_MIC_AGC_ENABLED = booleanPreferencesKey("mic_agc_enabled")
+        val KEY_MIC_AGC_STRENGTH = stringPreferencesKey("mic_agc_strength")
+        val KEY_MIC_GATE_ENABLED = booleanPreferencesKey("mic_gate_enabled")
+        val KEY_MIC_GATE_STRENGTH = stringPreferencesKey("mic_gate_strength")
         val KEY_VIDEO_BITRATE_MODE = stringPreferencesKey("video_bitrate_mode")
         val KEY_ACTIVE_CANVAS_MODE = stringPreferencesKey("active_canvas_mode")
         val KEY_VERTICAL_SCREEN_SCALE_MODE = stringPreferencesKey("vertical_screen_scale_mode")
@@ -161,7 +170,7 @@ class StudioPreferences(private val context: Context) {
     }
 
     val micVolume: Flow<Float> = context.studioDataStore.data.map { prefs ->
-        (prefs[KEY_MIC_VOLUME] ?: getMicVolumeSync()).coerceIn(0f, 3f)
+        (prefs[KEY_MIC_VOLUME] ?: getMicVolumeSync()).coerceIn(0f, 2f)
     }
 
     val internalVolume: Flow<Float> = context.studioDataStore.data.map { prefs ->
@@ -174,6 +183,34 @@ class StudioPreferences(private val context: Context) {
 
     val internalMuted: Flow<Boolean> = context.studioDataStore.data.map { prefs ->
         prefs[KEY_INTERNAL_MUTED] ?: isInternalMutedSync()
+    }
+
+    val micSourcePreference: Flow<MicSourcePreference> = context.studioDataStore.data.map { prefs ->
+        val raw = prefs[KEY_MIC_SOURCE]
+        if (raw != null) MicSourcePreference.fromString(raw) else getMicSourcePreferenceSync()
+    }
+
+    val audioMixMode: Flow<AudioMixMode> = context.studioDataStore.data.map { prefs ->
+        val raw = prefs[KEY_AUDIO_MIX_MODE]
+        if (raw != null) AudioMixMode.fromString(raw) else getAudioMixModeSync()
+    }
+
+    val micAgcEnabled: Flow<Boolean> = context.studioDataStore.data.map { prefs ->
+        prefs[KEY_MIC_AGC_ENABLED] ?: isMicAgcEnabledSync()
+    }
+
+    val micAgcStrength: Flow<DspStrength> = context.studioDataStore.data.map { prefs ->
+        val raw = prefs[KEY_MIC_AGC_STRENGTH]
+        if (raw != null) DspStrength.fromString(raw) else getMicAgcStrengthSync()
+    }
+
+    val micGateEnabled: Flow<Boolean> = context.studioDataStore.data.map { prefs ->
+        prefs[KEY_MIC_GATE_ENABLED] ?: isMicGateEnabledSync()
+    }
+
+    val micGateStrength: Flow<DspStrength> = context.studioDataStore.data.map { prefs ->
+        val raw = prefs[KEY_MIC_GATE_STRENGTH]
+        if (raw != null) DspStrength.fromString(raw) else getMicGateStrengthSync()
     }
 
     val videoBitrateMode: Flow<String> = context.studioDataStore.data.map { prefs ->
@@ -468,7 +505,7 @@ class StudioPreferences(private val context: Context) {
 
     fun getEchoCancellationModeSync(): EchoCancellationMode {
         val raw = context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
-            .getString("echo_cancellation_mode", EchoCancellationMode.OFF.id)
+            .getString("echo_cancellation_mode", EchoCancellationMode.STANDARD.id)
         return EchoCancellationMode.fromString(raw)
     }
 
@@ -485,7 +522,7 @@ class StudioPreferences(private val context: Context) {
     fun getMicVolumeSync(): Float {
         return context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
             .getFloat("mic_volume", 1.0f)
-            .coerceIn(0f, 3f)
+            .coerceIn(0f, 2f)
     }
 
     fun getInternalVolumeSync(): Float {
@@ -504,6 +541,40 @@ class StudioPreferences(private val context: Context) {
             .getBoolean("internal_muted", false)
     }
 
+    fun getMicSourcePreferenceSync(): MicSourcePreference {
+        val raw = context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .getString("mic_source", MicSourcePreference.AUTO.id)
+        return MicSourcePreference.fromString(raw)
+    }
+
+    fun getAudioMixModeSync(): AudioMixMode {
+        val raw = context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .getString("audio_mix_mode", AudioMixMode.MIX.id)
+        return AudioMixMode.fromString(raw)
+    }
+
+    fun isMicAgcEnabledSync(): Boolean {
+        return context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .getBoolean("mic_agc_enabled", true)
+    }
+
+    fun getMicAgcStrengthSync(): DspStrength {
+        val raw = context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .getString("mic_agc_strength", DspStrength.MEDIUM.id)
+        return DspStrength.fromString(raw)
+    }
+
+    fun isMicGateEnabledSync(): Boolean {
+        return context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .getBoolean("mic_gate_enabled", true)
+    }
+
+    fun getMicGateStrengthSync(): DspStrength {
+        val raw = context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .getString("mic_gate_strength", DspStrength.MEDIUM.id)
+        return DspStrength.fromString(raw)
+    }
+
     fun getVideoBitrateModeSync(): String {
         val raw = context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
             .getString("video_bitrate_mode", VIDEO_BITRATE_MODE_CBR) ?: VIDEO_BITRATE_MODE_CBR
@@ -516,7 +587,7 @@ class StudioPreferences(private val context: Context) {
 
     fun saveMicVolumeSync(vol: Float) {
         context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
-            .edit().putFloat("mic_volume", vol.coerceIn(0f, 3f)).apply()
+            .edit().putFloat("mic_volume", vol.coerceIn(0f, 2f)).apply()
     }
 
     fun saveInternalVolumeSync(vol: Float) {
@@ -532,6 +603,36 @@ class StudioPreferences(private val context: Context) {
     fun saveInternalMutedSync(muted: Boolean) {
         context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
             .edit().putBoolean("internal_muted", muted).apply()
+    }
+
+    fun saveMicSourcePreferenceSync(source: MicSourcePreference) {
+        context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .edit().putString("mic_source", source.id).commit()
+    }
+
+    fun saveAudioMixModeSync(mode: AudioMixMode) {
+        context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .edit().putString("audio_mix_mode", mode.id).commit()
+    }
+
+    fun saveMicAgcEnabledSync(enabled: Boolean) {
+        context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .edit().putBoolean("mic_agc_enabled", enabled).commit()
+    }
+
+    fun saveMicAgcStrengthSync(strength: DspStrength) {
+        context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .edit().putString("mic_agc_strength", strength.id).commit()
+    }
+
+    fun saveMicGateEnabledSync(enabled: Boolean) {
+        context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .edit().putBoolean("mic_gate_enabled", enabled).commit()
+    }
+
+    fun saveMicGateStrengthSync(strength: DspStrength) {
+        context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .edit().putString("mic_gate_strength", strength.id).commit()
     }
 
     suspend fun setFloatingControlsEnabled(enabled: Boolean) {
@@ -748,7 +849,7 @@ class StudioPreferences(private val context: Context) {
     }
 
     suspend fun setMicVolume(vol: Float) {
-        val clamped = vol.coerceIn(0f, 3f)
+        val clamped = vol.coerceIn(0f, 2f)
         saveMicVolumeSync(clamped)
         context.studioDataStore.edit { prefs ->
             prefs[KEY_MIC_VOLUME] = clamped
@@ -774,6 +875,48 @@ class StudioPreferences(private val context: Context) {
         saveInternalMutedSync(muted)
         context.studioDataStore.edit { prefs ->
             prefs[KEY_INTERNAL_MUTED] = muted
+        }
+    }
+
+    suspend fun setMicSourcePreference(source: MicSourcePreference) {
+        saveMicSourcePreferenceSync(source)
+        context.studioDataStore.edit { prefs ->
+            prefs[KEY_MIC_SOURCE] = source.id
+        }
+    }
+
+    suspend fun setAudioMixMode(mode: AudioMixMode) {
+        saveAudioMixModeSync(mode)
+        context.studioDataStore.edit { prefs ->
+            prefs[KEY_AUDIO_MIX_MODE] = mode.id
+        }
+    }
+
+    suspend fun setMicAgcEnabled(enabled: Boolean) {
+        saveMicAgcEnabledSync(enabled)
+        context.studioDataStore.edit { prefs ->
+            prefs[KEY_MIC_AGC_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setMicAgcStrength(strength: DspStrength) {
+        saveMicAgcStrengthSync(strength)
+        context.studioDataStore.edit { prefs ->
+            prefs[KEY_MIC_AGC_STRENGTH] = strength.id
+        }
+    }
+
+    suspend fun setMicGateEnabled(enabled: Boolean) {
+        saveMicGateEnabledSync(enabled)
+        context.studioDataStore.edit { prefs ->
+            prefs[KEY_MIC_GATE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setMicGateStrength(strength: DspStrength) {
+        saveMicGateStrengthSync(strength)
+        context.studioDataStore.edit { prefs ->
+            prefs[KEY_MIC_GATE_STRENGTH] = strength.id
         }
     }
 

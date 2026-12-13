@@ -56,7 +56,7 @@ import kotlin.math.abs
 import kotlin.math.sin
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [36])
 class EchoAndGlitchFeaturesTest {
 
     @get:Rule
@@ -75,7 +75,7 @@ class EchoAndGlitchFeaturesTest {
         SessionReportGenerator.clearAllReports(context)
         runBlocking {
             val prefs = StudioPreferences(context)
-            prefs.setEchoCancellationMode(EchoCancellationMode.OFF)
+            prefs.setEchoCancellationMode(EchoCancellationMode.STANDARD)
             prefs.setAudioGlitchLogEnabled(true)
             prefs.setMicVolume(1.0f)
         }
@@ -125,22 +125,25 @@ class EchoAndGlitchFeaturesTest {
     }
 
     @Test
-    fun preferencesAndLegacyBackupImport_defaultOffAndIgnoreMissingAudioKeys() = runBlocking {
+    fun preferencesAndLegacyBackupImport_defaultStandardAndIgnoreMissingAudioKeys() = runBlocking {
         val prefs = StudioPreferences(context)
-        assertEquals(EchoCancellationMode.OFF, prefs.getEchoCancellationModeSync())
-        assertEquals(EchoCancellationMode.OFF, prefs.echoCancellationMode.first())
+        assertEquals(EchoCancellationMode.STANDARD, prefs.getEchoCancellationModeSync())
+        assertEquals(EchoCancellationMode.STANDARD, prefs.echoCancellationMode.first())
         assertTrue(prefs.isAudioGlitchLogEnabledSync())
         assertTrue(prefs.audioGlitchLogEnabled.first())
         assertEquals(1.0f, prefs.getMicVolumeSync(), 0.001f)
         assertEquals(1.0f, prefs.micVolume.first(), 0.001f)
 
-        // Update values & round-trip export
+        // Update values (clamped 0f..2f) & round-trip export
         prefs.setEchoCancellationMode(EchoCancellationMode.STRONG)
         prefs.setAudioGlitchLogEnabled(false)
-        prefs.setMicVolume(2.4f)
+        prefs.setMicVolume(1.8f)
         assertEquals(EchoCancellationMode.STRONG, prefs.getEchoCancellationModeSync())
         assertFalse(prefs.isAudioGlitchLogEnabledSync())
-        assertEquals(2.4f, prefs.getMicVolumeSync(), 0.001f)
+        assertEquals(1.8f, prefs.getMicVolumeSync(), 0.001f)
+        prefs.setMicVolume(2.6f)
+        assertEquals(2.0f, prefs.getMicVolumeSync(), 0.001f)
+        prefs.setMicVolume(1.8f)
 
         // Legacy backup without echoCancellationMode / audioGlitchLogEnabled / micVolume must import cleanly
         val legacyJson = """
@@ -191,7 +194,7 @@ class EchoAndGlitchFeaturesTest {
         val reParsed = BackupManager.parseAndValidateBackup(exported.jsonString)
         assertEquals(EchoCancellationMode.STRONG, reParsed.appSettings?.echoCancellationMode)
         assertEquals(false, reParsed.appSettings?.audioGlitchLogEnabled)
-        assertEquals(2.4f, reParsed.appSettings?.micVolume ?: 0f, 0.01f)
+        assertEquals(1.8f, reParsed.appSettings?.micVolume ?: 0f, 0.01f)
     }
 
     @Test
@@ -250,22 +253,32 @@ class EchoAndGlitchFeaturesTest {
             }
         )
 
-        // Verify Dual Mic priority order never changed and never uses VOICE_COMMUNICATION
-        val dualOrder = encoder.buildMicSourcePriorityOrder(useDualMicSourceOrder = true)
+        // Verify mic source order strictly honors selected source -> MIC fallback, independent of Dual Mic toggle, and never uses VOICE_COMMUNICATION
         assertEquals(
-            listOf(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                MediaRecorder.AudioSource.UNPROCESSED,
-                MediaRecorder.AudioSource.MIC
-            ),
-            dualOrder
+            listOf(MediaRecorder.AudioSource.MIC),
+            encoder.buildMicSourcePriorityOrder(useDualMicSourceOrder = true)
         )
-        assertFalse(dualOrder.contains(MediaRecorder.AudioSource.VOICE_COMMUNICATION))
+        val vrOrder = encoder.buildMicSourcePriorityOrder(
+            useDualMicSourceOrder = true,
+            preferredMicSource = MediaRecorder.AudioSource.VOICE_RECOGNITION
+        )
+        assertEquals(
+            listOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC),
+            vrOrder
+        )
+        assertEquals(
+            vrOrder,
+            encoder.buildMicSourcePriorityOrder(
+                useDualMicSourceOrder = false,
+                preferredMicSource = MediaRecorder.AudioSource.VOICE_RECOGNITION
+            )
+        )
+        assertFalse(vrOrder.contains(MediaRecorder.AudioSource.VOICE_COMMUNICATION))
         assertEquals(MediaRecorder.AudioSource.MIC, encoder.sanitizeMicAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION))
 
         // Enable recording state via reflection (same pattern as DualMicAccessibilityTest)
         AudioEncoder::class.java.getDeclaredField("isRecording").apply { isAccessible = true }.setBoolean(encoder, true)
-        AudioEncoder::class.java.getDeclaredField("micChannelConfig").apply { isAccessible = true }.setInt(encoder, AudioFormat.CHANNEL_IN_STEREO)
+        AudioEncoder::class.java.getDeclaredField("micChannelConfig").apply { isAccessible = true }.setInt(encoder, AudioFormat.CHANNEL_IN_MONO)
         AudioEncoder::class.java.getDeclaredField("micMinBufferSize").apply { isAccessible = true }.setInt(encoder, 2048)
 
         // 1. Standard mode -> attaches & enables both
@@ -280,7 +293,7 @@ class EchoAndGlitchFeaturesTest {
         // 2. Dual Mic recovery recreate -> releases previous effects and re-attaches on new handle
         assertEquals(
             MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            encoder.recreateMicWithPriorityOrder(dualOrder, dualMicActive = true)
+            encoder.recreateMicWithPriorityOrder(vrOrder, dualMicActive = true)
         )
         assertEquals(1, aecReleaseCalls)
         assertEquals(1, nsReleaseCalls)
@@ -434,7 +447,7 @@ class EchoAndGlitchFeaturesTest {
     }
 
     @Test
-    fun remoteControlServer_accepts0To300PercentMicVolumeAndHtmlHasMax300() {
+    fun remoteControlServer_accepts0To200PercentMicVolumeAndHtmlHasMax200() {
         val engine = RtmpStreamEngine.getInstance(context)
         val key = "RemoteAudioKey12"
         val server = RemoteControlServer(
@@ -450,11 +463,11 @@ class EchoAndGlitchFeaturesTest {
                 uri = "/api/mic-volume",
                 method = NanoHTTPD.Method.POST,
                 headers = mapOf("x-key" to key),
-                jsonBody = "{\"value\":265}"
+                jsonBody = "{\"value\":165}"
             )
         )
         assertEquals(200, volResp.status.requestStatus)
-        assertEquals(2.65f, engine.micVolume.value, 0.01f)
+        assertEquals(1.65f, engine.micVolume.value, 0.01f)
 
         val clampedResp = server.serve(
             fakeRemoteSession(
@@ -466,16 +479,16 @@ class EchoAndGlitchFeaturesTest {
             )
         )
         assertEquals(200, clampedResp.status.requestStatus)
-        assertEquals(3.0f, engine.micVolume.value, 0.01f)
+        assertEquals(2.0f, engine.micVolume.value, 0.01f)
 
         val stateJson = JSONObject(
             server.serve(fakeRemoteSession(server, "/api/state", headers = mapOf("x-key" to key)))
                 .data.bufferedReader().use { it.readText() }
         )
-        assertEquals(300, stateJson.getInt("micVolume"))
+        assertEquals(200, stateJson.getInt("micVolume"))
 
         val html = buildRemoteControlHtml()
-        assertTrue(html.contains("max=\"300\""))
+        assertTrue(html.contains("max=\"200\""))
     }
 
     @Test
@@ -619,9 +632,19 @@ class EchoAndGlitchFeaturesTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("general_settings_list")
+            .performScrollToNode(hasTestTag("mic_source_card"))
+        composeRule.onNodeWithText("Mic source").assertIsDisplayed()
+        composeRule.onNodeWithTag("mic_source_option_voice_recognition").performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            com.zerolag.livestudio.data.models.MicSourcePreference.VOICE_RECOGNITION,
+            StudioPreferences(context).getMicSourcePreferenceSync()
+        )
+
+        composeRule.onNodeWithTag("general_settings_list")
             .performScrollToNode(hasTestTag("echo_cancellation_card"))
         composeRule.onNodeWithText("Echo Cancellation").assertIsDisplayed()
-        composeRule.onNodeWithText("Experimental. Reduces echo of teammates' voice. May slightly affect your voice.")
+        composeRule.onNodeWithText("Experimental. Reduces echo of teammates' voice. May slightly affect your voice. Use earphones for the cleanest voice.")
             .assertIsDisplayed()
         composeRule.onNodeWithTag("echo_cancellation_option_off").assertIsDisplayed()
         composeRule.onNodeWithTag("echo_cancellation_option_standard").assertIsDisplayed()
@@ -659,9 +682,9 @@ class EchoAndGlitchFeaturesTest {
     }
 
     @Test
-    fun audioMixer_shows300PercentMicDisplayAndSlider() {
+    fun audioMixer_shows200PercentMicDisplayAndDspControls() {
         val engine = RtmpStreamEngine.getInstance(context)
-        engine.setMicVolume(2.5f)
+        engine.setMicVolume(1.8f)
         val viewModel = StreamViewModel(context)
 
         composeRule.setContent {
@@ -670,7 +693,10 @@ class EchoAndGlitchFeaturesTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("audio_mixer_mic_percent").assertTextEquals("250%")
+        composeRule.onNodeWithTag("audio_mixer_mic_percent").assertTextEquals("180%")
         composeRule.onNodeWithTag("audio_mixer_mic_slider").assertIsDisplayed()
+        composeRule.onNodeWithTag("audio_mix_mode_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("final_mix_meter_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("mic_dsp_card").performScrollTo().assertIsDisplayed()
     }
 }

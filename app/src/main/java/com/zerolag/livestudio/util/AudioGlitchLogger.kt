@@ -42,13 +42,21 @@ object AudioGlitchLogger {
 
     data class AudioContextSnapshot(
         val micSource: String = "MIC",
-        val echoMode: EchoCancellationMode = EchoCancellationMode.OFF,
+        val echoMode: EchoCancellationMode = EchoCancellationMode.STANDARD,
         val aecStatus: AudioEffectAttachStatus = AudioEffectAttachStatus.NOT_AVAILABLE,
         val nsStatus: AudioEffectAttachStatus = AudioEffectAttachStatus.NOT_AVAILABLE,
         val micVolumePercent: Int = 100,
         val internalVolumePercent: Int = 80,
         val audioRoute: String = "speaker",
-        val dualMicState: String = "OFF"
+        val dualMicState: String = "OFF",
+        val micUnderruns: Long = 0L,
+        val internalUnderruns: Long = 0L,
+        val micOverruns: Long = 0L,
+        val internalOverruns: Long = 0L,
+        val droppedBlocks: Long = 0L,
+        val agcGainDb: Float = 0f,
+        val gateOpen: Boolean = true,
+        val estimatedBleedDelayMs: Int = 0
     )
 
     data class AudioEventsSummary(
@@ -102,7 +110,9 @@ object AudioGlitchLogger {
     private val pendingGapKind = AtomicInteger(0) // 1 = mic, 2 = internal
     private val pendingClippedSamples = AtomicInteger(0)
     private val pendingInternalRestart = AtomicInteger(0)
+    private val pendingDroppedBlocks = AtomicInteger(0)
     private val continuousUnexpectedSilenceMs = AtomicLong(0L)
+    private val continuousInternalUnexpectedSilenceMs = AtomicLong(0L)
     @Volatile
     private var lastPeriodicCheckWallMs = 0L
 
@@ -114,7 +124,15 @@ object AudioGlitchLogger {
         micVolumePercent: Int? = null,
         internalVolumePercent: Int? = null,
         audioRoute: String? = null,
-        dualMicState: String? = null
+        dualMicState: String? = null,
+        micUnderruns: Long? = null,
+        internalUnderruns: Long? = null,
+        micOverruns: Long? = null,
+        internalOverruns: Long? = null,
+        droppedBlocks: Long? = null,
+        agcGainDb: Float? = null,
+        gateOpen: Boolean? = null,
+        estimatedBleedDelayMs: Int? = null
     ) {
         val cur = contextSnapshot
         contextSnapshot = cur.copy(
@@ -125,9 +143,19 @@ object AudioGlitchLogger {
             micVolumePercent = micVolumePercent ?: cur.micVolumePercent,
             internalVolumePercent = internalVolumePercent ?: cur.internalVolumePercent,
             audioRoute = audioRoute ?: cur.audioRoute,
-            dualMicState = dualMicState ?: cur.dualMicState
+            dualMicState = dualMicState ?: cur.dualMicState,
+            micUnderruns = micUnderruns ?: cur.micUnderruns,
+            internalUnderruns = internalUnderruns ?: cur.internalUnderruns,
+            micOverruns = micOverruns ?: cur.micOverruns,
+            internalOverruns = internalOverruns ?: cur.internalOverruns,
+            droppedBlocks = droppedBlocks ?: cur.droppedBlocks,
+            agcGainDb = agcGainDb ?: cur.agcGainDb,
+            gateOpen = gateOpen ?: cur.gateOpen,
+            estimatedBleedDelayMs = estimatedBleedDelayMs ?: cur.estimatedBleedDelayMs
         )
     }
+
+    fun getContextSnapshot(): AudioContextSnapshot = contextSnapshot
 
     fun resolveAudioRoute(context: Context): String {
         return try {
@@ -235,6 +263,83 @@ object AudioGlitchLogger {
         }
     }
 
+    /**
+     * Zero-allocation short-buffer overload called from the 1024-frame mixer/encoder thread.
+     */
+    fun recordAudioChunkFromEncoderShort(
+        micMonoPcm16: ShortArray,
+        intStereoPcm16: ShortArray,
+        mixedStereoPcm16: ShortArray,
+        frameCount: Int,
+        internalChannels: Int,
+        sampleRateHz: Int,
+        isLiveUnpaused: Boolean,
+        isMicMuted: Boolean,
+        isInternalMuted: Boolean,
+        hasInternalCapture: Boolean,
+        rawMicRmsNormalized: Float,
+        rawIntRmsNormalized: Float
+    ) {
+        if (!isEnabled || frameCount <= 0) return
+
+        val chunkDurationMs = if (sampleRateHz > 0) (frameCount * 1000L) / sampleRateHz else 21L
+        val mixedSampleLimit = minOf(frameCount * 2, mixedStereoPcm16.size)
+        var clippedInChunk = 0
+        for (i in 0 until mixedSampleLimit) {
+            if (abs(mixedStereoPcm16[i].toInt()) >= CLIPPING_THRESHOLD_PCM16) {
+                clippedInChunk++
+            }
+        }
+        if (clippedInChunk > 0) {
+            pendingClippedSamples.addAndGet(clippedInChunk)
+        }
+
+        if (isLiveUnpaused && !isMicMuted && rawMicRmsNormalized < UNEXPECTED_SILENCE_RMS_THRESHOLD) {
+            continuousUnexpectedSilenceMs.addAndGet(chunkDurationMs.coerceAtLeast(1L))
+        } else {
+            continuousUnexpectedSilenceMs.set(0L)
+        }
+
+        if (isLiveUnpaused && !isInternalMuted && hasInternalCapture && rawIntRmsNormalized < UNEXPECTED_SILENCE_RMS_THRESHOLD) {
+            continuousInternalUnexpectedSilenceMs.addAndGet(chunkDurationMs.coerceAtLeast(1L))
+        } else {
+            continuousInternalUnexpectedSilenceMs.set(0L)
+        }
+
+        if (sampleRateHz <= 0) return
+        val inv32k = 1.0f / 32768.0f
+        synchronized(ringLock) {
+            var phase = resamplePhaseAccum
+            var wIdx = ringWriteIdx
+            var filled = ringSamplesFilled
+            for (frame in 0 until frameCount) {
+                phase += SAMPLE_RATE_8K
+                if (phase >= sampleRateHz) {
+                    phase -= sampleRateHz
+                    val micVal = if (!isMicMuted && frame < micMonoPcm16.size) {
+                        micMonoPcm16[frame] * inv32k
+                    } else 0f
+                    val intIdx = frame * internalChannels
+                    val intVal = if (!isInternalMuted && hasInternalCapture && intIdx < intStereoPcm16.size) {
+                        if (internalChannels >= 2 && intIdx + 1 < intStereoPcm16.size) {
+                            ((intStereoPcm16[intIdx] + intStereoPcm16[intIdx + 1]) * 0.5f) * inv32k
+                        } else {
+                            intStereoPcm16[intIdx] * inv32k
+                        }
+                    } else 0f
+
+                    micRing8k[wIdx] = micVal
+                    intRing8k[wIdx] = intVal
+                    wIdx = (wIdx + 1) % RING_CAPACITY_8K
+                    if (filled < RING_CAPACITY_8K) filled++
+                }
+            }
+            resamplePhaseAccum = phase
+            ringWriteIdx = wIdx
+            ringSamplesFilled = filled
+        }
+    }
+
     private fun readMonoFrameNormalized(
         buf: ByteArray,
         offset: Int,
@@ -273,13 +378,20 @@ object AudioGlitchLogger {
         pendingInternalRestart.incrementAndGet()
     }
 
+    fun reportDroppedAudioBlock() {
+        if (!isEnabled) return
+        pendingDroppedBlocks.incrementAndGet()
+    }
+
     fun resetSessionTransientCounters() {
         pendingReadErrorCode.set(0)
         pendingGapMs.set(0L)
         pendingGapKind.set(0)
         pendingClippedSamples.set(0)
         pendingInternalRestart.set(0)
+        pendingDroppedBlocks.set(0)
         continuousUnexpectedSilenceMs.set(0L)
+        continuousInternalUnexpectedSilenceMs.set(0L)
         synchronized(ringLock) {
             micRing8k.fill(0f)
             intRing8k.fill(0f)
@@ -325,9 +437,19 @@ object AudioGlitchLogger {
             logEvent("AUDIO_CLIPPING", "clippedSamples=$clipped", nowMs)
         }
 
+        val dropped = pendingDroppedBlocks.getAndSet(0)
+        if (dropped > 0) {
+            logEvent("AUDIO_BLOCK_DROPPED", "count=$dropped", nowMs)
+        }
+
         val silenceMs = continuousUnexpectedSilenceMs.get()
         if (isLiveUnpaused && !isMicMuted && silenceMs >= UNEXPECTED_SILENCE_DURATION_MS) {
             logEvent("MIC_UNEXPECTED_SILENCE", "silenceMs=$silenceMs", nowMs)
+        }
+
+        val intSilenceMs = continuousInternalUnexpectedSilenceMs.get()
+        if (isLiveUnpaused && !isInternalMuted && hasInternalCapture && intSilenceMs >= UNEXPECTED_SILENCE_DURATION_MS) {
+            logEvent("INTERNAL_UNEXPECTED_SILENCE", "silenceMs=$intSilenceMs", nowMs)
         }
 
         if (isLiveUnpaused && !isMicMuted && !isInternalMuted && hasInternalCapture) {

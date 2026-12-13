@@ -77,7 +77,7 @@ class LiveStreamService : Service() {
         const val EXTRA_RESULT_DATA = "EXTRA_RESULT_DATA"
         const val DUAL_MIC_WARNING_COOLDOWN_MS = 60_000L
         const val MAX_MIC_RECOVERY_ATTEMPTS = 2
-        const val MIC_RECOVERY_GAP_MS = 2_000L
+        const val MIC_RECOVERY_GAP_MS = 1_500L
         const val MIC_RECOVERY_WINDOW_MS = 60_000L
         const val POST_START_MIC_WATCHDOG_DURATION_MS = 10_000L
         const val POST_START_MIC_WATCHDOG_INTERVAL_MS = 2_000L
@@ -242,17 +242,11 @@ class LiveStreamService : Service() {
         }
 
         internal fun buildDualMicRecoveryOrder(currentSource: Int? = null): List<Int> {
-            val priority = listOf(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                MediaRecorder.AudioSource.UNPROCESSED,
-                MediaRecorder.AudioSource.MIC
-            )
-            val curIdx = if (currentSource != null) priority.indexOf(currentSource) else -1
-            return if (curIdx >= 0) {
-                val nextIdx = (curIdx + 1) % priority.size
-                priority.drop(nextIdx) + priority.take(nextIdx)
+            val selected = currentSource ?: MediaRecorder.AudioSource.MIC
+            return if (selected != MediaRecorder.AudioSource.MIC) {
+                listOf(selected, MediaRecorder.AudioSource.MIC)
             } else {
-                priority
+                listOf(MediaRecorder.AudioSource.MIC)
             }
         }
 
@@ -391,6 +385,8 @@ class LiveStreamService : Service() {
     private var lastKnownOurMicSilenced: Boolean = false
     @Volatile
     private var micRecoveryExhausted: Boolean = false
+    @Volatile
+    private var fallbackToMicUsedThisSession: Boolean = false
     private var lastDiagnosticLogKey: String? = null
     internal var micRecoveryGapMsForTest: Long = MIC_RECOVERY_GAP_MS
     internal var postStartWatchdogDurationMsForTest: Long = POST_START_MIC_WATCHDOG_DURATION_MS
@@ -401,6 +397,7 @@ class LiveStreamService : Service() {
             micRecoveryAttemptTimestampsMs.clear()
             hasLoggedMicRecoveryRateLimit = false
             micRecoveryExhausted = false
+            fallbackToMicUsedThisSession = false
         }
     }
 
@@ -435,6 +432,7 @@ class LiveStreamService : Service() {
         hasShownDualMicDisconnectedNotice = false
         hasShownDualMicNotRunningNoticeForSession = false
         hasStartedPostStartWatchdogForSession = false
+        fallbackToMicUsedThisSession = false
     }
 
     internal fun evaluateDualMicNotRunningNoticeOnStreamStart(
@@ -636,13 +634,24 @@ class LiveStreamService : Service() {
             return micRecoveryJob
         }
 
-        val candidateSources = buildDualMicRecoveryOrder(currentMicSourceProvider())
+        val currentSource = currentMicSourceProvider()
+        val candidateSources = buildList {
+            add(currentSource)
+            if (currentSource != MediaRecorder.AudioSource.MIC && !fallbackToMicUsedThisSession) {
+                add(MediaRecorder.AudioSource.MIC)
+            }
+        }
         val job = serviceScope.launch(recoveryDispatcher) {
             try {
                 var triedVoiceRecognition = false
                 var rateLimited = false
-                for (attemptIdx in 0 until minOf(MAX_MIC_RECOVERY_ATTEMPTS, candidateSources.size)) {
+                for (attemptIdx in candidateSources.indices) {
                     if (!isActive || !isStillLiveProvider()) return@launch
+                    val candidateSource = candidateSources[attemptIdx]
+                    if (attemptIdx > 0 && candidateSource == MediaRecorder.AudioSource.MIC) {
+                        if (fallbackToMicUsedThisSession) break
+                        fallbackToMicUsedThisSession = true
+                    }
                     if (!tryConsumeMicRecoveryQuota()) {
                         rateLimited = true
                         if (!hasLoggedMicRecoveryRateLimit) {
@@ -659,7 +668,6 @@ class LiveStreamService : Service() {
                         break
                     }
                     val attempt = attemptIdx + 1
-                    val candidateSource = candidateSources[attemptIdx]
                     val sourceName = audioSourceToName(candidateSource)
                     val recreated = try {
                         recreateMicAction(candidateSource)
@@ -671,7 +679,7 @@ class LiveStreamService : Service() {
                     onRecoveryAttemptUpdated(attempt, triedVoiceRecognition)
                     CrashReportManager.recordBreadcrumb(
                         "DualMic",
-                        "Mic silenced recovery attempt $attempt/$MAX_MIC_RECOVERY_ATTEMPTS ($sourceName, recreated=$recreated)"
+                        "Mic silenced recovery attempt $attempt/${candidateSources.size} ($sourceName, recreated=$recreated)"
                     )
                     delay(micRecoveryGapMsForTest)
                     if (!isActive || !isStillLiveProvider()) return@launch
@@ -685,7 +693,7 @@ class LiveStreamService : Service() {
                         AudioGlitchLogger.logEvent("MIC_RECOVERED", "source=$sourceName attempt=$attempt")
                         CrashReportManager.recordBreadcrumb(
                             "DualMic",
-                            "Mic recovered after $sourceName attempt $attempt/$MAX_MIC_RECOVERY_ATTEMPTS"
+                            "Mic recovered after $sourceName attempt $attempt/${candidateSources.size}"
                         )
                         return@launch
                     }
@@ -694,7 +702,7 @@ class LiveStreamService : Service() {
                 if (!rateLimited && isActive && isStillLiveProvider() && isStillSilencedProvider()) {
                     CrashReportManager.recordBreadcrumb(
                         "DualMic",
-                        "Mic still silenced after $MAX_MIC_RECOVERY_ATTEMPTS attempts (${candidateSources.take(MAX_MIC_RECOVERY_ATTEMPTS).joinToString { audioSourceToName(it) }})"
+                        "Mic still silenced after recovery (${candidateSources.joinToString { audioSourceToName(it) }})"
                     )
                     micRecoveryExhausted = true
                 }
@@ -800,6 +808,7 @@ class LiveStreamService : Service() {
         hasStartedPostStartWatchdogForSession = false
         lastKnownOurMicSilenced = false
         micRecoveryExhausted = false
+        fallbackToMicUsedThisSession = false
         lastDiagnosticLogKey = null
         if (cb != null) {
             try {
@@ -916,17 +925,9 @@ class LiveStreamService : Service() {
         micRecoveryJob = null
         micRecoveryExhausted = false
         hasStartedPostStartWatchdogForSession = false
-        val sessionWorking = engine.getSessionWorkingMicSource()
-        val priority = listOf(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            MediaRecorder.AudioSource.UNPROCESSED,
-            MediaRecorder.AudioSource.MIC
-        )
-        val ordered = if (sessionWorking != null && sessionWorking in priority) {
-            (listOf(sessionWorking) + priority).distinct()
-        } else {
-            priority
-        }
+        val preferred = engine.getSessionWorkingMicSource()
+            ?: StudioPreferences(applicationContext).getMicSourcePreferenceSync().androidAudioSource()
+        val ordered = listOf(preferred, MediaRecorder.AudioSource.MIC).distinct()
         var chosen: Int? = null
         for (src in ordered) {
             if (engine.recreateMicAudioRecord(src, dualMicActive = true)) {

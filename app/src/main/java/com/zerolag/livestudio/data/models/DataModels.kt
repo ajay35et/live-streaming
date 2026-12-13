@@ -295,7 +295,7 @@ data class StreamProfileEntity(
     val fps: Int = 30,
     val videoBitrateKbps: Int = 3500,
     val audioBitrateKbps: Int = 128,
-    val audioSampleRateHz: Int = 44100,
+    val audioSampleRateHz: Int = 48000,
     val isSelected: Boolean = false
 )
 

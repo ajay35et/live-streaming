@@ -1053,8 +1053,18 @@ object SessionReportGenerator {
         )
 
         val audioSummary = AudioGlitchLogger.getReportSummary(maxRecent = 20)
+        val audioSnap = AudioGlitchLogger.getContextSnapshot()
         val audioEventsBody = sanitizeAll(
             buildString {
+                val gateLabel = if (audioSnap.gateOpen) "OPEN" else "CLOSED"
+                appendLine(
+                    "Audio pipeline: source=${audioSnap.micSource} | " +
+                        "ringUnderruns=mic:${audioSnap.micUnderruns}/internal:${audioSnap.internalUnderruns} | " +
+                        "ringOverruns=mic:${audioSnap.micOverruns}/internal:${audioSnap.internalOverruns} | " +
+                        "droppedBlocks=${audioSnap.droppedBlocks} | " +
+                        "agcGain=${String.format(Locale.US, "%+.1f", audioSnap.agcGainDb)}dB | " +
+                        "gate=$gateLabel | bleedDelayMs=${audioSnap.estimatedBleedDelayMs}"
+                )
                 appendLine("Audio events total: ${audioSummary.totalEvents}")
                 if (audioSummary.countsByType.isEmpty()) {
                     appendLine("Counts by event type: (none)")

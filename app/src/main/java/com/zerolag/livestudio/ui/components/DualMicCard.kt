@@ -60,7 +60,7 @@ internal fun formatDualMicDiagnosticsText(
     currentMicSource: String = "MIC",
     recoveryAttempts: Int = 0,
     usedVoiceRecognitionFallback: Boolean = false,
-    echoCancellationMode: EchoCancellationMode = EchoCancellationMode.OFF,
+    echoCancellationMode: EchoCancellationMode = EchoCancellationMode.STANDARD,
     aecStatus: AudioEffectAttachStatus = AudioEffectAttachStatus.NOT_AVAILABLE,
     nsStatus: AudioEffectAttachStatus = AudioEffectAttachStatus.NOT_AVAILABLE
 ): String {
@@ -721,7 +721,9 @@ private fun DualMicDiagnosticsSection(
 private fun DualMicTestPanel(engine: RtmpStreamEngine) {
     val colors = KuTheme.colors
     val micLevel by engine.micLevel.collectAsStateWithLifecycle()
+    val internalLevel by engine.internalAudioLevel.collectAsStateWithLifecycle()
     val isMicMuted by engine.isMicMuted.collectAsStateWithLifecycle()
+    val isInternalMuted by engine.isInternalMuted.collectAsStateWithLifecycle()
     val streamState by engine.rtmpClient.streamState.collectAsStateWithLifecycle()
 
     Column(
@@ -736,6 +738,10 @@ private fun DualMicTestPanel(engine: RtmpStreamEngine) {
         AudioLevelMeter(
             level = if (isMicMuted) 0f else micLevel,
             label = "Live Mic Level"
+        )
+        AudioLevelMeter(
+            level = if (isInternalMuted) 0f else internalLevel,
+            label = "Game audio"
         )
         Text(
             text = "Open game voice chat and speak to test.",

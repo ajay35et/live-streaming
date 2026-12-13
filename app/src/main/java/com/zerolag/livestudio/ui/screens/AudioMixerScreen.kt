@@ -1,6 +1,7 @@
 package com.zerolag.livestudio.ui.screens
 
 import android.os.Build
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -8,14 +9,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -24,6 +30,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.theme.KuTheme
+import com.zerolag.livestudio.data.models.AudioMixMode
+import com.zerolag.livestudio.data.models.DspStrength
 import com.zerolag.livestudio.ui.components.AudioLevelMeter
 import com.zerolag.livestudio.ui.components.KuSectionLabel
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
@@ -31,7 +39,7 @@ import com.zerolag.livestudio.ui.components.kuTopBarInsets
 import com.zerolag.livestudio.ui.viewmodel.StreamViewModel
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AudioMixerScreen(
     onBack: () -> Unit,
@@ -45,6 +53,14 @@ fun AudioMixerScreen(
 
     val micLevel by viewModel.micLevel.collectAsStateWithLifecycle()
     val internalAudioLevel by viewModel.internalAudioLevel.collectAsStateWithLifecycle()
+    val finalMixLevel by viewModel.finalMixLevel.collectAsStateWithLifecycle()
+    val internalUnexpectedSilenceWarning by viewModel.internalUnexpectedSilenceWarning.collectAsStateWithLifecycle()
+
+    val audioMixMode by viewModel.audioMixMode.collectAsStateWithLifecycle()
+    val micAgcEnabled by viewModel.micAgcEnabled.collectAsStateWithLifecycle()
+    val micAgcStrength by viewModel.micAgcStrength.collectAsStateWithLifecycle()
+    val micGateEnabled by viewModel.micGateEnabled.collectAsStateWithLifecycle()
+    val micGateStrength by viewModel.micGateStrength.collectAsStateWithLifecycle()
 
     val isInternalAudioSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 
@@ -73,6 +89,95 @@ fun AudioMixerScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (internalUnexpectedSilenceWarning) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.warningOrange.copy(alpha = 0.14f))
+                        .border(1.dp, colors.warningOrange.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                        .padding(12.dp)
+                        .testTag("internal_silence_warning_card"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Warning,
+                        contentDescription = "Game audio capture warning",
+                        tint = colors.warningOrange,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Game audio may be routed to a path Android cannot capture (in-game voice chat). Use speaker mode or check game audio settings.",
+                        color = colors.warningOrange,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
+            KuSectionLabel(title = "AUDIO MODE")
+
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+                    .testTag("audio_mix_mode_card"),
+                colors = CardDefaults.cardColors(containerColor = colors.surface),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = "Audio Mix Mode",
+                            tint = colors.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Broadcast Output Mix",
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AudioMixMode.entries.forEach { mode ->
+                            key(mode.id) {
+                                val selected = audioMixMode == mode
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { viewModel.setAudioMixMode(mode) },
+                                    label = {
+                                        Text(
+                                            text = mode.label,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = colors.primary,
+                                        selectedLabelColor = Color.White
+                                    ),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("audio_mix_mode_${mode.id.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             KuSectionLabel(title = "BROADCAST AUDIO INPUTS")
 
             Card(
@@ -96,7 +201,7 @@ fun AudioMixerScreen(
                             Text("Microphone Audio", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (isMicMuted) "0%" else "${(micVolume.coerceIn(0f, 3f) * 100f).roundToInt()}%",
+                                text = if (isMicMuted) "0%" else "${(micVolume.coerceIn(0f, 2f) * 100f).roundToInt()}%",
                                 color = colors.primary,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
@@ -106,7 +211,9 @@ fun AudioMixerScreen(
 
                         IconButton(
                             onClick = { viewModel.setMicMuted(!isMicMuted) },
-                            modifier = Modifier.minimumInteractiveComponentSize()
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("audio_mixer_mic_mute_button")
                         ) {
                             Icon(
                                 imageVector = if (isMicMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
@@ -117,9 +224,9 @@ fun AudioMixerScreen(
                     }
 
                     Slider(
-                        value = if (isMicMuted) 0f else micVolume.coerceIn(0f, 3f),
+                        value = if (isMicMuted) 0f else micVolume.coerceIn(0f, 2f),
                         onValueChange = { viewModel.setMicVolume(it) },
-                        valueRange = 0f..3f,
+                        valueRange = 0f..2f,
                         colors = SliderDefaults.colors(
                             thumbColor = colors.primary,
                             activeTrackColor = colors.primary
@@ -127,7 +234,10 @@ fun AudioMixerScreen(
                         modifier = Modifier.testTag("audio_mixer_mic_slider")
                     )
 
-                    AudioLevelMeter(level = if (isMicMuted) 0f else micLevel, label = "Mic Input Level")
+                    AudioLevelMeter(
+                        level = if (isMicMuted || !audioMixMode.includesMic) 0f else micLevel,
+                        label = "Mic Input Level"
+                    )
                 }
             }
 
@@ -150,7 +260,17 @@ fun AudioMixerScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Column {
-                                Text("Game & App Audio", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Game & App Audio", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (isInternalMuted || !isInternalAudioSupported) "0%" else "${(internalVolume.coerceIn(0f, 1f) * 100f).roundToInt()}%",
+                                        color = colors.secondary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        modifier = Modifier.testTag("audio_mixer_internal_percent")
+                                    )
+                                }
                                 if (!isInternalAudioSupported) {
                                     Text("Requires Android 10+ (API 29)", color = colors.warningOrange, fontSize = 11.sp)
                                 }
@@ -160,7 +280,9 @@ fun AudioMixerScreen(
                         IconButton(
                             enabled = isInternalAudioSupported,
                             onClick = { viewModel.setInternalMuted(!isInternalMuted) },
-                            modifier = Modifier.minimumInteractiveComponentSize()
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("audio_mixer_internal_mute_button")
                         ) {
                             Icon(
                                 imageVector = if (isInternalMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
@@ -172,22 +294,193 @@ fun AudioMixerScreen(
 
                     Slider(
                         enabled = isInternalAudioSupported,
-                        value = internalVolume,
+                        value = if (isInternalMuted) 0f else internalVolume.coerceIn(0f, 1f),
                         onValueChange = { viewModel.setInternalVolume(it) },
+                        valueRange = 0f..1f,
                         colors = SliderDefaults.colors(
                             thumbColor = colors.secondary,
                             activeTrackColor = colors.secondary
-                        )
+                        ),
+                        modifier = Modifier.testTag("audio_mixer_internal_slider")
                     )
 
                     AudioLevelMeter(
-                        level = if (!isInternalAudioSupported || isInternalMuted) 0f else internalAudioLevel,
-                        label = "Internal Audio Level"
+                        level = if (!isInternalAudioSupported || isInternalMuted || !audioMixMode.includesGame) 0f else internalAudioLevel,
+                        label = "Game audio"
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.weight(1f))
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+                    .testTag("final_mix_meter_card"),
+                colors = CardDefaults.cardColors(containerColor = colors.surface),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    AudioLevelMeter(
+                        level = finalMixLevel,
+                        label = "Final mix"
+                    )
+                }
+            }
+
+            KuSectionLabel(title = "VOICE CLARITY (DSP)")
+
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+                    .testTag("mic_dsp_card"),
+                colors = CardDefaults.cardColors(containerColor = colors.surface),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = "Noise Gate",
+                                tint = colors.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text("Noise Gate", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text(
+                                    text = "Reduces room fan and background hum between words.",
+                                    color = colors.textMuted,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = micGateEnabled,
+                            onCheckedChange = { viewModel.setMicGateEnabled(it) },
+                            modifier = Modifier.testTag("mic_gate_switch")
+                        )
+                    }
+
+                    if (micGateEnabled) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DspStrength.entries.forEach { strength ->
+                                key("gate_${strength.id}") {
+                                    val selected = micGateStrength == strength
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { viewModel.setMicGateStrength(strength) },
+                                        label = { Text(strength.label, fontSize = 12.sp, maxLines = 1) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = colors.primary,
+                                            selectedLabelColor = Color.White
+                                        ),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("mic_gate_strength_${strength.id.lowercase()}")
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = colors.border)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Mic,
+                                contentDescription = "Voice Normalizer AGC",
+                                tint = colors.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text("Voice Normalizer (AGC)", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text(
+                                    text = "Keeps speech volume steady without sudden spikes.",
+                                    color = colors.textMuted,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = micAgcEnabled,
+                            onCheckedChange = { viewModel.setMicAgcEnabled(it) },
+                            modifier = Modifier.testTag("mic_agc_switch")
+                        )
+                    }
+
+                    if (micAgcEnabled) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DspStrength.entries.forEach { strength ->
+                                key("agc_${strength.id}") {
+                                    val selected = micAgcStrength == strength
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { viewModel.setMicAgcStrength(strength) },
+                                        label = { Text(strength.label, fontSize = 12.sp, maxLines = 1) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = colors.primary,
+                                            selectedLabelColor = Color.White
+                                        ),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("mic_agc_strength_${strength.id.lowercase()}")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp)
+                    .testTag("audio_earphones_hint"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Headphones,
+                    contentDescription = null,
+                    tint = colors.textMuted,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Use earphones for the cleanest voice.",
+                    color = colors.textMuted,
+                    fontSize = 12.sp
+                )
+            }
 
             Button(
                 onClick = onBack,
