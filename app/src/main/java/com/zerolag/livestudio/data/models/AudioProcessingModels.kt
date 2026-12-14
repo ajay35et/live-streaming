@@ -3,20 +3,35 @@ package com.zerolag.livestudio.data.models
 import android.media.MediaRecorder
 
 enum class EchoCancellationMode(val id: String, val label: String) {
+    AUTO("AUTO", "Auto"),
     OFF("OFF", "Off"),
-    STANDARD("STANDARD", "Standard"),
     STRONG("STRONG", "Strong");
 
     val usesAndroidEffects: Boolean
-        get() = this == STANDARD || this == STRONG
+        get() = this == STRONG
+
+    val usesNoiseSuppressor: Boolean
+        get() = this == STRONG
+
+    val usesAcousticEchoCanceler: Boolean
+        get() = this == STRONG
 
     val usesEchoDucking: Boolean
         get() = this == STRONG
 
+    fun resolveForExternalAudioRoute(hasExternalAudioOutput: Boolean): EchoCancellationMode {
+        return when (this) {
+            AUTO -> if (hasExternalAudioOutput) OFF else STRONG
+            OFF -> OFF
+            STRONG -> STRONG
+        }
+    }
+
     companion object {
         fun fromString(raw: String?): EchoCancellationMode {
             val normalized = raw?.trim()?.uppercase()
-            return entries.firstOrNull { it.id == normalized || it.name == normalized } ?: STANDARD
+            if (normalized == "STANDARD") return AUTO
+            return entries.firstOrNull { it.id == normalized || it.name == normalized } ?: AUTO
         }
     }
 }
@@ -28,7 +43,7 @@ enum class AudioEffectAttachStatus(val label: String) {
 }
 
 enum class MicSourcePreference(val id: String, val label: String, val audioSource: Int) {
-    AUTO("AUTO", "Auto", MediaRecorder.AudioSource.MIC),
+    AUTO("AUTO", "Auto", MediaRecorder.AudioSource.VOICE_RECOGNITION),
     MIC("MIC", "MIC", MediaRecorder.AudioSource.MIC),
     VOICE_RECOGNITION("VOICE_RECOGNITION", "VOICE_RECOGNITION", MediaRecorder.AudioSource.VOICE_RECOGNITION),
     UNPROCESSED("UNPROCESSED", "UNPROCESSED", MediaRecorder.AudioSource.UNPROCESSED);

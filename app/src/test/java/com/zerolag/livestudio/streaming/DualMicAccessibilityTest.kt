@@ -1172,13 +1172,13 @@ class DualMicAccessibilityTest {
     @Test
     fun micSourceOrder_respectsConfiguredSourceIndependentOfDualMic_andRemembersSessionWorkingSource() {
         val encoder = AudioEncoder(rtmpClient = RtmpClient())
-        // Default AUTO -> MIC only regardless of Dual Mic flag
+        // Default AUTO -> VOICE_RECOGNITION with MIC fallback regardless of Dual Mic flag
         assertEquals(
-            listOf(MediaRecorder.AudioSource.MIC),
+            listOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC),
             encoder.buildMicSourcePriorityOrder(useDualMicSourceOrder = true)
         )
         assertEquals(
-            listOf(MediaRecorder.AudioSource.MIC),
+            listOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC),
             encoder.buildMicSourcePriorityOrder(useDualMicSourceOrder = false)
         )
         assertEquals(
@@ -1243,6 +1243,7 @@ class DualMicAccessibilityTest {
         audioEncoderField.set(engine, encoder)
         assertTrue(engine.hasStaleMicForDualMic())
 
+        runBlocking { StudioPreferences(context).setDualMicEnabled(true) }
         val controller = Robolectric.buildService(LiveStreamService::class.java).create()
         val service = controller.get()
         val chosen = service.recreateMicForDualMicServiceConnected(engine)
@@ -1440,11 +1441,11 @@ class DualMicAccessibilityTest {
         engine.elapsedMillisProviderForTest = { fakeClockMs }
         engine.micRecreateDebounceMsForTest = 3_000L
 
-        // Connect accessibility service while stream is live -> recreates ONLY mic with configured MIC source
+        // Connect accessibility service while stream is live -> recreates ONLY mic with configured AUTO (VOICE_RECOGNITION) source
         engine.onDualMicAccessibilityChanged(true)
         kotlinx.coroutines.delay(80L)
         assertEquals(StreamState.LIVE, engine.rtmpClient.streamState.value)
-        assertEquals(MediaRecorder.AudioSource.MIC, createdSources.last())
+        assertEquals(MediaRecorder.AudioSource.VOICE_RECOGNITION, createdSources.last())
         assertTrue(StreamDiagnosticLogger.exportLogText().contains("MIC_RECREATED"))
 
         // Rapid toggle within 3s debounce window -> debounced until elapsed >= 3s (cancelled if toggled again)
@@ -1499,5 +1500,65 @@ class DualMicAccessibilityTest {
 
         assertTrue("Silence recovery must still work when Dual Mic service disconnects", attempted.isNotEmpty())
         controller.destroy()
+    }
+
+    @Test
+    fun liveStreamService_respectsDualMicPrefOffEvenWhenAccessibilityServiceIsConnected() = runBlocking {
+        val prefs = StudioPreferences(context)
+        prefs.setDualMicEnabled(false)
+        DualMicAccessibilityService.setServiceConnectedForTest(true)
+
+        val controller = Robolectric.buildService(LiveStreamService::class.java).create()
+        val service = controller.get()
+
+        // Even with AccessibilityService connected, pref OFF means Dual Mic is NOT active
+        assertFalse(service.isDualMicAccessibilityActive())
+
+        // Enabling pref makes BOTH true -> active
+        prefs.setDualMicEnabled(true)
+        assertTrue(service.isDualMicAccessibilityActive())
+
+        // Turning pref OFF again disables Dual Mic immediately
+        prefs.setDualMicEnabled(false)
+        assertFalse(service.isDualMicAccessibilityActive())
+
+        // When pref is OFF and stream is live with dual-mic-created AudioRecord, service connect recreates in standard single-mic mode
+        val engine = RtmpStreamEngine.getInstance(context)
+        val dualActiveArgs = mutableListOf<Boolean>()
+        val encoder = AudioEncoder(
+            rtmpClient = engine.rtmpClient,
+            micHandleFactory = { audioSource, _, _, _ ->
+                object : AudioEncoder.MicCaptureHandle {
+                    override val state: Int = AudioRecord.STATE_INITIALIZED
+                    override val audioSessionId: Int = 990
+                    override val audioSource: Int = audioSource
+                    override fun startRecording() {}
+                    override fun read(audioData: ByteArray, offsetInBytes: Int, sizeInBytes: Int): Int = 0
+                    override fun getTimestamp(outTimestamp: AudioTimestamp, timebase: Int): Int =
+                        AudioRecord.ERROR_INVALID_OPERATION
+                    override fun stop() {}
+                    override fun release() {}
+                }
+            }
+        )
+        AudioEncoder::class.java.getDeclaredField("micChannelConfig").apply { isAccessible = true }
+            .setInt(encoder, AudioFormat.CHANNEL_IN_MONO)
+        AudioEncoder::class.java.getDeclaredField("micMinBufferSize").apply { isAccessible = true }
+            .setInt(encoder, 2048)
+        AudioEncoder::class.java.getDeclaredField("isRecording").apply { isAccessible = true }
+            .setBoolean(encoder, true)
+        assertTrue(encoder.recreateMicAudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, dualMicActive = true))
+        assertTrue(encoder.isMicCreatedWithDualMicActive())
+
+        RtmpStreamEngine::class.java.getDeclaredField("audioEncoder").apply { isAccessible = true }
+            .set(engine, encoder)
+        assertNull(service.recreateMicForDualMicServiceConnected(engine))
+        assertFalse("Mic must be recreated in standard single-mic mode when pref is OFF", encoder.isMicCreatedWithDualMicActive())
+        dualActiveArgs.add(encoder.isMicCreatedWithDualMicActive())
+        assertEquals(listOf(false), dualActiveArgs)
+
+        encoder.stop()
+        controller.destroy()
+        DualMicAccessibilityService.setServiceConnectedForTest(false)
     }
 }

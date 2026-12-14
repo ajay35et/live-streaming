@@ -204,13 +204,18 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         val currentMicSource: String = "MIC",
         val recoveryAttempts: Int = 0,
         val usedVoiceRecognitionFallback: Boolean = false,
-        val echoCancellationMode: EchoCancellationMode = EchoCancellationMode.STANDARD,
+        val echoCancellationMode: EchoCancellationMode = EchoCancellationMode.AUTO,
         val aecStatus: AudioEffectAttachStatus = AudioEffectAttachStatus.NOT_AVAILABLE,
         val nsStatus: AudioEffectAttachStatus = AudioEffectAttachStatus.NOT_AVAILABLE
     )
 
     private val _goLiveRequested = MutableStateFlow(false)
     val goLiveRequested: StateFlow<Boolean> = _goLiveRequested.asStateFlow()
+
+    private val _isExternalAudioOutputConnected = MutableStateFlow(
+        AudioGlitchLogger.isExternalAudioOutputConnected(context)
+    )
+    val isExternalAudioOutputConnected: StateFlow<Boolean> = _isExternalAudioOutputConnected.asStateFlow()
 
     @Volatile
     private var sessionWorkingMicSource: Int? = null
@@ -223,7 +228,10 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         com.example.DualMicAccessibilityService.isServiceConnected.value
 
     private val _dualMicDiagnostics = MutableStateFlow(
-        DualMicDiagnostics(echoCancellationMode = studioPrefs.getEchoCancellationModeSync())
+        DualMicDiagnostics(
+            echoCancellationMode = studioPrefs.getEchoCancellationModeSync()
+                .resolveForExternalAudioRoute(_isExternalAudioOutputConnected.value)
+        )
     )
     val dualMicDiagnostics: StateFlow<DualMicDiagnostics> = _dualMicDiagnostics.asStateFlow()
 
@@ -430,12 +438,18 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         return if (connected) "ON(connected)" else "ON(disconnected)"
     }
 
+    fun resolveEffectiveEchoCancellationMode(
+        configuredMode: EchoCancellationMode = studioPrefs.getEchoCancellationModeSync(),
+        hasExternalOutput: Boolean = _isExternalAudioOutputConnected.value
+    ): EchoCancellationMode = configuredMode.resolveForExternalAudioRoute(hasExternalOutput)
+
     private fun syncAudioGlitchLoggerContext() {
         val ae = audioEncoder
         val diag = _dualMicDiagnostics.value
+        val effectiveEchoMode = resolveEffectiveEchoCancellationMode()
         AudioGlitchLogger.updateContext(
             micSource = getMicAudioSourceName(),
-            echoMode = studioPrefs.getEchoCancellationModeSync(),
+            echoMode = effectiveEchoMode,
             aecStatus = ae?.aecStatus?.value ?: diag.aecStatus,
             nsStatus = ae?.nsStatus?.value ?: diag.nsStatus,
             micVolumePercent = (_micVolume.value * 100f).roundToInt().coerceIn(0, 200),
@@ -445,17 +459,53 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         )
     }
 
+    fun refreshAudioOutputRoute(ctx: Context = context): Boolean {
+        val hasExternal = AudioGlitchLogger.isExternalAudioOutputConnected(ctx)
+        onAudioOutputRouteChanged(hasExternal)
+        return hasExternal
+    }
+
+    internal fun onAudioOutputRouteChanged(hasExternalOutput: Boolean) {
+        val prevExternal = _isExternalAudioOutputConnected.value
+        _isExternalAudioOutputConnected.value = hasExternalOutput
+        val configuredMode = studioPrefs.getEchoCancellationModeSync()
+        val prevEffective = configuredMode.resolveForExternalAudioRoute(prevExternal)
+        val nextEffective = configuredMode.resolveForExternalAudioRoute(hasExternalOutput)
+        val ae = audioEncoder
+        ae?.setExternalAudioOutputConnected(hasExternalOutput)
+        _dualMicDiagnostics.value = _dualMicDiagnostics.value.copy(
+            echoCancellationMode = nextEffective,
+            aecStatus = if (!nextEffective.usesAcousticEchoCanceler) AudioEffectAttachStatus.NOT_AVAILABLE else _dualMicDiagnostics.value.aecStatus,
+            nsStatus = if (!nextEffective.usesNoiseSuppressor) AudioEffectAttachStatus.NOT_AVAILABLE else _dualMicDiagnostics.value.nsStatus
+        )
+        syncAudioGlitchLoggerContext()
+        if (isSessionLive() && ae != null && configuredMode == EchoCancellationMode.AUTO && prevEffective != nextEffective) {
+            val useDual = studioPrefs.isDualMicEnabledSync() &&
+                com.example.DualMicAccessibilityService.isServiceConnected.value
+            Log.i(
+                TAG,
+                "Audio output route changed (external=$hasExternalOutput) under AUTO echo mode -> $nextEffective; scheduling mic recreate."
+            )
+            scheduleDebouncedMicRecreate(
+                reason = "audio_route_${if (hasExternalOutput) "external" else "speaker"}",
+                useDualMicSources = useDual
+            )
+        }
+    }
+
     fun setEchoCancellationMode(mode: EchoCancellationMode) {
         studioPrefs.saveEchoCancellationModeSync(mode)
         scope.launch(Dispatchers.IO) {
             studioPrefs.setEchoCancellationMode(mode)
         }
+        val effective = resolveEffectiveEchoCancellationMode(mode)
         val ae = audioEncoder
+        ae?.setExternalAudioOutputConnected(_isExternalAudioOutputConnected.value)
         ae?.setEchoCancellationMode(mode)
         _dualMicDiagnostics.value = _dualMicDiagnostics.value.copy(
-            echoCancellationMode = mode,
-            aecStatus = if (!mode.usesAndroidEffects) AudioEffectAttachStatus.NOT_AVAILABLE else _dualMicDiagnostics.value.aecStatus,
-            nsStatus = if (!mode.usesAndroidEffects) AudioEffectAttachStatus.NOT_AVAILABLE else _dualMicDiagnostics.value.nsStatus
+            echoCancellationMode = effective,
+            aecStatus = if (!effective.usesAcousticEchoCanceler) AudioEffectAttachStatus.NOT_AVAILABLE else _dualMicDiagnostics.value.aecStatus,
+            nsStatus = if (!effective.usesNoiseSuppressor) AudioEffectAttachStatus.NOT_AVAILABLE else _dualMicDiagnostics.value.nsStatus
         )
         syncAudioGlitchLoggerContext()
         if (isSessionLive() && ae != null) {
@@ -1326,6 +1376,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
     }
 
     fun hasStaleMicForDualMic(): Boolean = audioEncoder?.isMicCreatedWithDualMicActive() == false
+    fun isMicCreatedWithDualMicActive(): Boolean = audioEncoder?.isMicCreatedWithDualMicActive() == true
 
     fun markWorkingMicSourceForSession(source: Int) {
         val safeSource = when (source) {
@@ -1417,7 +1468,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
             val sourceName = com.zerolag.livestudio.streaming.service.LiveStreamService.audioSourceToName(chosen)
             _dualMicDiagnostics.value = _dualMicDiagnostics.value.copy(
                 currentMicSource = sourceName,
-                echoCancellationMode = ae.getEchoCancellationMode(),
+                echoCancellationMode = ae.getEffectiveEchoCancellationMode(),
                 aecStatus = ae.aecStatus.value,
                 nsStatus = ae.nsStatus.value
             )
@@ -1837,6 +1888,8 @@ class RtmpStreamEngine private constructor(private val context: Context) {
             com.zerolag.livestudio.streaming.service.LiveStreamService.ensureForegroundStartedAndAwait(context, timeoutMs = 1_500L)
         }
 
+        val hasExternalAudioOutput = AudioGlitchLogger.isExternalAudioOutputConnected(context)
+        _isExternalAudioOutputConnected.value = hasExternalAudioOutput
         val echoMode = studioPrefs.getEchoCancellationModeSync()
         val micSourcePref = studioPrefs.getMicSourcePreferenceSync()
         val createdAudio = AudioEncoder(
@@ -1847,6 +1900,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
             mediaProjection = mediaProjection
         ).apply {
             setMicSourcePreference(micSourcePref)
+            setExternalAudioOutputConnected(hasExternalAudioOutput)
             setEchoCancellationMode(echoMode)
             setAudioMixMode(_audioMixMode.value)
             setMicAgcEnabled(_micAgcEnabled.value)
@@ -1876,7 +1930,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         }
         _dualMicDiagnostics.value = _dualMicDiagnostics.value.copy(
             currentMicSource = getMicAudioSourceName(),
-            echoCancellationMode = echoMode,
+            echoCancellationMode = createdAudio.getEffectiveEchoCancellationMode(),
             aecStatus = createdAudio.aecStatus.value,
             nsStatus = createdAudio.nsStatus.value
         )
@@ -2078,13 +2132,14 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         audioEffectStatusJob = scope.launch(Dispatchers.Default) {
             kotlinx.coroutines.flow.combine(encoder.aecStatus, encoder.nsStatus) { aec, ns -> aec to ns }
                 .collect { (aec, ns) ->
+                    val effectiveEcho = encoder.getEffectiveEchoCancellationMode()
                     _dualMicDiagnostics.value = _dualMicDiagnostics.value.copy(
-                        echoCancellationMode = encoder.getEchoCancellationMode(),
+                        echoCancellationMode = effectiveEcho,
                         aecStatus = aec,
                         nsStatus = ns
                     )
                     AudioGlitchLogger.updateContext(
-                        echoMode = encoder.getEchoCancellationMode(),
+                        echoMode = effectiveEcho,
                         aecStatus = aec,
                         nsStatus = ns
                     )
@@ -2252,6 +2307,8 @@ class RtmpStreamEngine private constructor(private val context: Context) {
                 audioEncoder?.stop()
             } catch (_: Exception) {}
 
+            val hasExternalAudioOutput = AudioGlitchLogger.isExternalAudioOutputConnected(context)
+            _isExternalAudioOutputConnected.value = hasExternalAudioOutput
             val echoMode = studioPrefs.getEchoCancellationModeSync()
             val micSourcePref = studioPrefs.getMicSourcePreferenceSync()
             val newAudio = AudioEncoder(
@@ -2262,6 +2319,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
                 mediaProjection = mediaProjection
             ).apply {
                 setMicSourcePreference(micSourcePref)
+                setExternalAudioOutputConnected(hasExternalAudioOutput)
                 setEchoCancellationMode(echoMode)
                 setAudioMixMode(_audioMixMode.value)
                 setMicAgcEnabled(_micAgcEnabled.value)
@@ -2284,7 +2342,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
             if (aStarted) {
                 _dualMicDiagnostics.value = _dualMicDiagnostics.value.copy(
                     currentMicSource = getMicAudioSourceName(),
-                    echoCancellationMode = echoMode,
+                    echoCancellationMode = newAudio.getEffectiveEchoCancellationMode(),
                     aecStatus = newAudio.aecStatus.value,
                     nsStatus = newAudio.nsStatus.value
                 )
@@ -2571,7 +2629,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         audioEncoder = null
         sessionWorkingMicSource = null
         _dualMicDiagnostics.value = DualMicDiagnostics(
-            echoCancellationMode = studioPrefs.getEchoCancellationModeSync()
+            echoCancellationMode = resolveEffectiveEchoCancellationMode()
         )
         rtmpClient.onBitrateAdjusted = null
         rtmpClient.setVideoEncoderStatus(false)
@@ -2715,7 +2773,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         audioEncoder = null
         sessionWorkingMicSource = null
         _dualMicDiagnostics.value = DualMicDiagnostics(
-            echoCancellationMode = studioPrefs.getEchoCancellationModeSync()
+            echoCancellationMode = resolveEffectiveEchoCancellationMode()
         )
 
         rtmpClient.onBitrateAdjusted = null

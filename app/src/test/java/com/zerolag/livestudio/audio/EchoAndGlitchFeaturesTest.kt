@@ -24,6 +24,8 @@ import com.zerolag.livestudio.data.preferences.StudioPreferences
 import com.zerolag.livestudio.streaming.encoder.AudioEncoder
 import com.zerolag.livestudio.streaming.encoder.AudioSoftLimiter
 import com.zerolag.livestudio.streaming.encoder.EchoDucker
+import com.zerolag.livestudio.streaming.encoder.MicAgc
+import com.zerolag.livestudio.streaming.encoder.NoiseGateExpander
 import com.zerolag.livestudio.streaming.engine.RtmpStreamEngine
 import com.zerolag.livestudio.streaming.rtmp.RtmpClient
 import com.zerolag.livestudio.streaming.service.RemoteControlServer
@@ -75,7 +77,7 @@ class EchoAndGlitchFeaturesTest {
         SessionReportGenerator.clearAllReports(context)
         runBlocking {
             val prefs = StudioPreferences(context)
-            prefs.setEchoCancellationMode(EchoCancellationMode.STANDARD)
+            prefs.setEchoCancellationMode(EchoCancellationMode.AUTO)
             prefs.setAudioGlitchLogEnabled(true)
             prefs.setMicVolume(1.0f)
         }
@@ -125,10 +127,14 @@ class EchoAndGlitchFeaturesTest {
     }
 
     @Test
-    fun preferencesAndLegacyBackupImport_defaultStandardAndIgnoreMissingAudioKeys() = runBlocking {
+    fun preferencesAndLegacyBackupImport_defaultAutoAndIgnoreMissingAudioKeys() = runBlocking {
         val prefs = StudioPreferences(context)
-        assertEquals(EchoCancellationMode.STANDARD, prefs.getEchoCancellationModeSync())
-        assertEquals(EchoCancellationMode.STANDARD, prefs.echoCancellationMode.first())
+        assertEquals(EchoCancellationMode.AUTO, prefs.getEchoCancellationModeSync())
+        assertEquals(EchoCancellationMode.AUTO, prefs.echoCancellationMode.first())
+        assertEquals(EchoCancellationMode.AUTO, EchoCancellationMode.fromString("STANDARD"))
+        assertEquals(EchoCancellationMode.OFF, EchoCancellationMode.AUTO.resolveForExternalAudioRoute(hasExternalAudioOutput = true))
+        assertEquals(EchoCancellationMode.STRONG, EchoCancellationMode.AUTO.resolveForExternalAudioRoute(hasExternalAudioOutput = false))
+        assertFalse(prefs.isDebugStressModeEnabledSync())
         assertTrue(prefs.isAudioGlitchLogEnabledSync())
         assertTrue(prefs.audioGlitchLogEnabled.first())
         assertEquals(1.0f, prefs.getMicVolumeSync(), 0.001f)
@@ -253,9 +259,9 @@ class EchoAndGlitchFeaturesTest {
             }
         )
 
-        // Verify mic source order strictly honors selected source -> MIC fallback, independent of Dual Mic toggle, and never uses VOICE_COMMUNICATION
+        // Verify default AUTO mic source prioritizes VOICE_RECOGNITION -> MIC fallback, independent of Dual Mic toggle, and never uses VOICE_COMMUNICATION
         assertEquals(
-            listOf(MediaRecorder.AudioSource.MIC),
+            listOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC),
             encoder.buildMicSourcePriorityOrder(useDualMicSourceOrder = true)
         )
         val vrOrder = encoder.buildMicSourcePriorityOrder(
@@ -281,24 +287,28 @@ class EchoAndGlitchFeaturesTest {
         AudioEncoder::class.java.getDeclaredField("micChannelConfig").apply { isAccessible = true }.setInt(encoder, AudioFormat.CHANNEL_IN_MONO)
         AudioEncoder::class.java.getDeclaredField("micMinBufferSize").apply { isAccessible = true }.setInt(encoder, 2048)
 
-        // 1. Standard mode -> attaches & enables both
-        encoder.setEchoCancellationMode(EchoCancellationMode.STANDARD)
+        // 1. AUTO mode with external earphone/BT connected -> resolves to OFF (skips both AEC and NS)
+        encoder.setExternalAudioOutputConnected(true)
+        encoder.setEchoCancellationMode(EchoCancellationMode.AUTO)
+        assertEquals(EchoCancellationMode.OFF, encoder.getEffectiveEchoCancellationMode())
         assertTrue(encoder.recreateMicAudioRecord(MediaRecorder.AudioSource.MIC))
-        assertEquals(AudioEffectAttachStatus.ATTACHED, encoder.aecStatus.value)
-        assertEquals(AudioEffectAttachStatus.ATTACHED, encoder.nsStatus.value)
-        assertEquals(1, aecEnabledCalls)
-        assertEquals(1, nsEnabledCalls)
+        assertEquals(AudioEffectAttachStatus.NOT_AVAILABLE, encoder.aecStatus.value)
+        assertEquals(AudioEffectAttachStatus.NOT_AVAILABLE, encoder.nsStatus.value)
+        assertEquals(0, aecEnabledCalls)
+        assertEquals(0, nsEnabledCalls)
         assertEquals(0, aecReleaseCalls)
 
-        // 2. Dual Mic recovery recreate -> releases previous effects and re-attaches on new handle
+        // 2. AUTO mode on loudspeaker (no external earphone/BT) + Dual Mic recovery -> resolves to STRONG (attaches BOTH AEC and NS)
+        encoder.setExternalAudioOutputConnected(false)
+        assertEquals(EchoCancellationMode.STRONG, encoder.getEffectiveEchoCancellationMode())
         assertEquals(
             MediaRecorder.AudioSource.VOICE_RECOGNITION,
             encoder.recreateMicWithPriorityOrder(vrOrder, dualMicActive = true)
         )
-        assertEquals(1, aecReleaseCalls)
-        assertEquals(1, nsReleaseCalls)
-        assertEquals(2, aecEnabledCalls)
-        assertEquals(2, nsEnabledCalls)
+        assertEquals(0, aecReleaseCalls)
+        assertEquals(0, nsReleaseCalls)
+        assertEquals(1, aecEnabledCalls)
+        assertEquals(1, nsEnabledCalls)
         assertEquals(AudioEffectAttachStatus.ATTACHED, encoder.aecStatus.value)
         assertEquals(AudioEffectAttachStatus.ATTACHED, encoder.nsStatus.value)
 
@@ -306,8 +316,8 @@ class EchoAndGlitchFeaturesTest {
         aecModeBehavior = "THROW"
         nsModeBehavior = "FAILED"
         assertTrue(encoder.recreateMicAudioRecord(MediaRecorder.AudioSource.UNPROCESSED))
-        assertEquals(2, aecReleaseCalls)
-        assertEquals(2, nsReleaseCalls)
+        assertEquals(1, aecReleaseCalls)
+        assertEquals(1, nsReleaseCalls)
         assertEquals(AudioEffectAttachStatus.FAILED, encoder.aecStatus.value)
         assertEquals(AudioEffectAttachStatus.FAILED, encoder.nsStatus.value)
 
@@ -322,10 +332,10 @@ class EchoAndGlitchFeaturesTest {
         nsModeBehavior = "ATTACH"
         encoder.setEchoCancellationMode(EchoCancellationMode.STRONG)
         assertTrue(encoder.recreateMicAudioRecord(MediaRecorder.AudioSource.MIC))
-        assertEquals(3, aecEnabledCalls)
+        assertEquals(2, aecEnabledCalls)
         encoder.stop()
-        assertEquals(3, aecReleaseCalls)
-        assertEquals(3, nsReleaseCalls)
+        assertEquals(2, aecReleaseCalls)
+        assertEquals(2, nsReleaseCalls)
     }
 
     @Test
@@ -423,8 +433,8 @@ class EchoAndGlitchFeaturesTest {
         val aeField = RtmpStreamEngine::class.java.getDeclaredField("audioEncoder").apply { isAccessible = true }
         aeField.set(engine, ae)
 
-        engine.setEchoCancellationMode(EchoCancellationMode.STANDARD)
-        assertEquals(EchoCancellationMode.STANDARD, engine.dualMicDiagnostics.value.echoCancellationMode)
+        engine.setEchoCancellationMode(EchoCancellationMode.STRONG)
+        assertEquals(EchoCancellationMode.STRONG, engine.dualMicDiagnostics.value.echoCancellationMode)
         assertEquals(StreamState.LIVE, engine.rtmpClient.streamState.value)
 
         // Wait briefly for debounced mic recreate + diagnostics update to finish
@@ -444,6 +454,132 @@ class EchoAndGlitchFeaturesTest {
         aeField.set(engine, null)
         ae.stop()
         mutableState.value = StreamState.IDLE
+    }
+
+    @Test
+    fun smartAutoEchoCancellation_detectsEarphoneBluetoothRouteAndUpdatesLiveStreamWithoutDropping() = runBlocking {
+        assertTrue(AudioGlitchLogger.isExternalAudioOutputDeviceType(android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET))
+        assertTrue(AudioGlitchLogger.isExternalAudioOutputDeviceType(android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES))
+        assertTrue(AudioGlitchLogger.isExternalAudioOutputDeviceType(android.media.AudioDeviceInfo.TYPE_USB_HEADSET))
+        assertTrue(AudioGlitchLogger.isExternalAudioOutputDeviceType(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP))
+        assertTrue(AudioGlitchLogger.isExternalAudioOutputDeviceType(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO))
+        assertFalse(AudioGlitchLogger.isExternalAudioOutputDeviceType(android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER))
+
+        val engine = RtmpStreamEngine.getInstance(context)
+        engine.micRecreateDebounceMsForTest = 20L
+        engine.setEchoCancellationMode(EchoCancellationMode.AUTO)
+
+        val stateField = RtmpClient::class.java.getDeclaredField("_streamState").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val mutableState = stateField.get(engine.rtmpClient) as MutableStateFlow<StreamState>
+        mutableState.value = StreamState.LIVE
+
+        val createdSources = mutableListOf<Int>()
+        val ae = AudioEncoder(
+            rtmpClient = engine.rtmpClient,
+            micHandleFactory = { source, _, _, _ ->
+                createdSources.add(source)
+                object : AudioEncoder.MicCaptureHandle {
+                    override val state: Int = AudioRecord.STATE_INITIALIZED
+                    override val audioSessionId: Int = 905
+                    override val audioSource: Int = source
+                    override fun startRecording() {}
+                    override fun read(audioData: ByteArray, offsetInBytes: Int, sizeInBytes: Int): Int = 0
+                    override fun getTimestamp(outTimestamp: AudioTimestamp, timebase: Int): Int = AudioRecord.ERROR_INVALID_OPERATION
+                    override fun stop() {}
+                    override fun release() {}
+                }
+            },
+            aecConnector = {
+                AudioEncoder.AudioEffectAttachOutcome(
+                    handle = object : AudioEncoder.AudioEffectHandle {
+                        override fun setEnabled(enabled: Boolean): Int = 0
+                        override fun release() {}
+                    },
+                    status = AudioEffectAttachStatus.ATTACHED
+                )
+            },
+            nsConnector = {
+                AudioEncoder.AudioEffectAttachOutcome(
+                    handle = object : AudioEncoder.AudioEffectHandle {
+                        override fun setEnabled(enabled: Boolean): Int = 0
+                        override fun release() {}
+                    },
+                    status = AudioEffectAttachStatus.ATTACHED
+                )
+            }
+        )
+        AudioEncoder::class.java.getDeclaredField("isRecording").apply { isAccessible = true }.setBoolean(ae, true)
+        AudioEncoder::class.java.getDeclaredField("micChannelConfig").apply { isAccessible = true }.setInt(ae, AudioFormat.CHANNEL_IN_MONO)
+        AudioEncoder::class.java.getDeclaredField("micMinBufferSize").apply { isAccessible = true }.setInt(ae, 2048)
+        ae.setEchoCancellationMode(EchoCancellationMode.AUTO)
+
+        val aeField = RtmpStreamEngine::class.java.getDeclaredField("audioEncoder").apply { isAccessible = true }
+        aeField.set(engine, ae)
+
+        // Loudspeaker (no external output) -> AUTO resolves to STRONG & attaches AEC/NS
+        engine.onAudioOutputRouteChanged(hasExternalOutput = false)
+        assertEquals(EchoCancellationMode.STRONG, engine.dualMicDiagnostics.value.echoCancellationMode)
+
+        // Plugging wired earphones / connecting BT while live -> AUTO resolves to OFF & recreates mic without dropping stream
+        createdSources.clear()
+        engine.onAudioOutputRouteChanged(hasExternalOutput = true)
+        assertEquals(EchoCancellationMode.OFF, engine.dualMicDiagnostics.value.echoCancellationMode)
+        assertEquals(EchoCancellationMode.OFF, ae.getEffectiveEchoCancellationMode())
+        val offDeadline = System.currentTimeMillis() + 2000L
+        while (createdSources.isEmpty() && System.currentTimeMillis() < offDeadline) {
+            kotlinx.coroutines.delay(20L)
+        }
+        assertTrue("Expected mic recreate when earphone plugged in", createdSources.isNotEmpty())
+        assertEquals(AudioEffectAttachStatus.NOT_AVAILABLE, engine.dualMicDiagnostics.value.aecStatus)
+        assertEquals(AudioEffectAttachStatus.NOT_AVAILABLE, engine.dualMicDiagnostics.value.nsStatus)
+        assertEquals(StreamState.LIVE, engine.rtmpClient.streamState.value)
+
+        // Unplugging earphones while live -> AUTO resolves back to STRONG & re-attaches AEC/NS
+        createdSources.clear()
+        engine.onAudioOutputRouteChanged(hasExternalOutput = false)
+        assertEquals(EchoCancellationMode.STRONG, engine.dualMicDiagnostics.value.echoCancellationMode)
+        val strongDeadline = System.currentTimeMillis() + 2000L
+        while (
+            (createdSources.isEmpty() || engine.dualMicDiagnostics.value.aecStatus != AudioEffectAttachStatus.ATTACHED) &&
+            System.currentTimeMillis() < strongDeadline
+        ) {
+            kotlinx.coroutines.delay(20L)
+        }
+        assertTrue("Expected mic recreate when earphone unplugged", createdSources.isNotEmpty())
+        assertEquals(AudioEffectAttachStatus.ATTACHED, engine.dualMicDiagnostics.value.aecStatus)
+        assertEquals(AudioEffectAttachStatus.ATTACHED, engine.dualMicDiagnostics.value.nsStatus)
+        assertEquals(StreamState.LIVE, engine.rtmpClient.streamState.value)
+
+        aeField.set(engine, null)
+        ae.stop()
+        mutableState.value = StreamState.IDLE
+    }
+
+    @Test
+    fun tunedMicAgcAndNoiseGateDefaults_preventBackgroundHissAmplification() {
+        val agc = MicAgc(48000)
+        assertFalse(agc.enabled)
+        assertEquals(1.5f, MicAgc.MAX_GAIN_LINEAR, 0.001f)
+        assertEquals(0.008f, MicAgc.SILENCE_FREEZE_RMS, 0.0001f)
+
+        // Low room noise (< 0.008 RMS) stays frozen at unity gain even if AGC is enabled
+        agc.enabled = true
+        repeat(2000) {
+            agc.processSample(0.003f, gateOpen = true)
+        }
+        assertTrue("AGC must not boost quiet room noise, gainDb=${agc.currentGainDb}", agc.currentGainDb <= 0.1f)
+
+        val gate = NoiseGateExpander(48000)
+        assertEquals(220.0f, NoiseGateExpander.RELEASE_MS, 0.01f)
+        assertEquals(0.25118864f, NoiseGateExpander.FLOOR_GAIN_MINUS_12DB, 0.0001f)
+        // Drive 1.25s of silence through gate -> settles smoothly at -12 dB (never -20 dB)
+        var lastOut = 1.0f
+        repeat(60000) {
+            lastOut = gate.processSample(0.0001f)
+        }
+        val gainRatio = abs(lastOut / 0.0001f)
+        assertEquals(NoiseGateExpander.FLOOR_GAIN_MINUS_12DB, gainRatio, 0.02f)
     }
 
     @Test
@@ -501,7 +637,7 @@ class EchoAndGlitchFeaturesTest {
         )
         AudioGlitchLogger.updateContext(
             micSource = "VOICE_RECOGNITION",
-            echoMode = EchoCancellationMode.STANDARD,
+            echoMode = EchoCancellationMode.AUTO,
             aecStatus = AudioEffectAttachStatus.ATTACHED,
             nsStatus = AudioEffectAttachStatus.NOT_AVAILABLE,
             micVolumePercent = 180,
@@ -550,7 +686,7 @@ class EchoAndGlitchFeaturesTest {
         assertEquals(1, summary.countsByType["AUDIO_CLIPPING"])
         val firstLine = summary.recentEvents.first()
         assertTrue(firstLine.contains("micSource=VOICE_RECOGNITION"))
-        assertTrue(firstLine.contains("echo=Standard"))
+        assertTrue(firstLine.contains("echo=Auto"))
         assertTrue(firstLine.contains("aec=attached"))
         assertTrue(firstLine.contains("ns=not available"))
         assertTrue(firstLine.contains("micVol=180%"))
@@ -631,26 +767,43 @@ class EchoAndGlitchFeaturesTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("general_settings_list")
-            .performScrollToNode(hasTestTag("mic_source_card"))
-        composeRule.onNodeWithText("Mic source").assertIsDisplayed()
-        composeRule.onNodeWithTag("mic_source_option_voice_recognition").performClick()
-        composeRule.waitForIdle()
-        assertEquals(
-            com.zerolag.livestudio.data.models.MicSourcePreference.VOICE_RECOGNITION,
-            StudioPreferences(context).getMicSourcePreferenceSync()
-        )
+        // Mic source selector removed from Settings UI
+        composeRule.onAllNodesWithTag("mic_source_card").assertCountEquals(0)
 
+        // Echo Cancellation is now a clean ON/OFF switch (AUTO on speaker defaults ON)
         composeRule.onNodeWithTag("general_settings_list")
             .performScrollToNode(hasTestTag("echo_cancellation_card"))
         composeRule.onNodeWithText("Echo Cancellation").assertIsDisplayed()
-        composeRule.onNodeWithText("Experimental. Reduces echo of teammates' voice. May slightly affect your voice. Use earphones for the cleanest voice.")
-            .assertIsDisplayed()
-        composeRule.onNodeWithTag("echo_cancellation_option_off").assertIsDisplayed()
-        composeRule.onNodeWithTag("echo_cancellation_option_standard").assertIsDisplayed()
-        composeRule.onNodeWithTag("echo_cancellation_option_strong").performClick()
+        composeRule.onNodeWithText("Enable it if doing live without earphone").assertIsDisplayed()
+        composeRule.onNodeWithTag("echo_cancellation_switch").assertIsOn().performClick()
+        composeRule.waitForIdle()
+        assertEquals(EchoCancellationMode.OFF, StudioPreferences(context).getEchoCancellationModeSync())
+        composeRule.onNodeWithTag("echo_cancellation_switch").assertIsOff().performClick()
         composeRule.waitForIdle()
         assertEquals(EchoCancellationMode.STRONG, StudioPreferences(context).getEchoCancellationModeSync())
+
+        // Developer Settings collapsed by default -> moved items are hidden from main list
+        composeRule.onAllNodesWithTag("debug_stress_mode_switch_card").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("safe_video_mode_switch_card").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("audio_glitch_log_switch_card").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("show_overlay_in_stream_switch_card").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("support_report_card").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("backup_export_card").assertCountEquals(0)
+
+        // Expand Developer Settings above About
+        composeRule.onNodeWithTag("general_settings_list")
+            .performScrollToNode(hasTestTag("developer_settings_card"))
+        composeRule.onNodeWithText("Developer Settings").assertIsDisplayed()
+        composeRule.onNodeWithTag("developer_settings_card").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("general_settings_list")
+            .performScrollToNode(hasTestTag("debug_stress_mode_switch_card"))
+        composeRule.onNodeWithTag("debug_stress_mode_switch_card").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("general_settings_list")
+            .performScrollToNode(hasTestTag("safe_video_mode_switch_card"))
+        composeRule.onNodeWithTag("safe_video_mode_switch_card").assertIsDisplayed()
 
         composeRule.onNodeWithTag("general_settings_list")
             .performScrollToNode(hasTestTag("audio_glitch_log_switch_card"))
@@ -660,12 +813,24 @@ class EchoAndGlitchFeaturesTest {
         composeRule.onNodeWithTag("audio_glitch_log_switch").performClick()
         composeRule.waitForIdle()
         assertFalse(StudioPreferences(context).isAudioGlitchLogEnabledSync())
+
+        composeRule.onNodeWithTag("general_settings_list")
+            .performScrollToNode(hasTestTag("show_overlay_in_stream_switch_card"))
+        composeRule.onNodeWithTag("show_overlay_in_stream_switch_card").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("general_settings_list")
+            .performScrollToNode(hasTestTag("support_report_card"))
+        composeRule.onNodeWithTag("support_report_card").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("general_settings_list")
+            .performScrollToNode(hasTestTag("backup_export_card"))
+        composeRule.onNodeWithTag("backup_export_card").assertIsDisplayed()
     }
 
     @Test
     fun dualMicDiagnosticsUi_showsEchoCancellationAndEffectStatuses() {
         val engine = RtmpStreamEngine.getInstance(context)
-        engine.setEchoCancellationMode(EchoCancellationMode.STANDARD)
+        engine.setEchoCancellationMode(EchoCancellationMode.AUTO)
 
         composeRule.setContent {
             KuLiveTheme {
@@ -677,8 +842,9 @@ class EchoAndGlitchFeaturesTest {
             }
         }
         composeRule.waitForIdle()
+        // No external earphones attached in Robolectric default -> AUTO resolves to Strong
         composeRule.onNodeWithTag("dual_mic_echo_diagnostics_text")
-            .assertTextContains("Echo cancellation: Standard", substring = true)
+            .assertTextContains("Echo cancellation: Strong", substring = true)
     }
 
     @Test

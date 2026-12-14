@@ -22,14 +22,16 @@ import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Science
@@ -61,7 +63,6 @@ import com.example.ui.theme.KuTheme
 import com.example.ui.theme.KuThemeMode
 import com.zerolag.livestudio.data.models.CanvasMode
 import com.zerolag.livestudio.data.models.EchoCancellationMode
-import com.zerolag.livestudio.data.models.MicSourcePreference
 import com.zerolag.livestudio.data.models.ScreenScaleMode
 import com.zerolag.livestudio.data.models.StreamState
 import com.zerolag.livestudio.data.preferences.StudioPreferences
@@ -127,6 +128,7 @@ fun GeneralSettingsScreen(
         value = true
     }
     val showSkeleton = isLoading ?: !prefsReady
+    var developerSettingsExpanded by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -202,10 +204,6 @@ fun GeneralSettingsScreen(
                     )
                 }
 
-                item(key = "safe_video_mode") {
-                    SafeVideoModeSettingItem()
-                }
-
                 item(key = "freeze_screen_in_studio") {
                     FreezeScreenSettingItem()
                 }
@@ -229,16 +227,8 @@ fun GeneralSettingsScreen(
                     DualMicCard()
                 }
 
-                item(key = "mic_source") {
-                    MicSourceSettingCard()
-                }
-
                 item(key = "echo_cancellation") {
                     EchoCancellationSettingCard()
-                }
-
-                item(key = "audio_glitch_log") {
-                    AudioGlitchLogSettingItem()
                 }
 
                 // Advanced Section
@@ -280,36 +270,6 @@ fun GeneralSettingsScreen(
                     BatteryOptimizationGuideCard()
                 }
 
-                if (BuildConfig.DEBUG) {
-                    item(key = "debug_stress_mode") {
-                        DebugStressModeSettingItem()
-                    }
-                }
-
-                item(key = "show_overlay_dev") {
-                    ShowOverlayDeveloperItem()
-                }
-
-                // Support / Report Section
-                item(key = "sec_support_report") {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    KuSectionLabel(title = "SUPPORT / REPORT")
-                }
-
-                item(key = "support_report") {
-                    SupportReportCard()
-                }
-
-                // Backup Section
-                item(key = "sec_backup") {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    KuSectionLabel(title = "BACKUP")
-                }
-
-                item(key = "backup_export") {
-                    BackupExportCard()
-                }
-
                 // Remote Section
                 item(key = "sec_remote") {
                     Spacer(modifier = Modifier.height(4.dp))
@@ -332,6 +292,34 @@ fun GeneralSettingsScreen(
 
                 item(key = "beta_updates") {
                     BetaUpdatesSettingItem()
+                }
+
+                item(key = "developer_settings") {
+                    DeveloperSettingsToggleCard(
+                        expanded = developerSettingsExpanded,
+                        onToggle = { developerSettingsExpanded = !developerSettingsExpanded }
+                    )
+                }
+
+                if (developerSettingsExpanded) {
+                    item(key = "dev_debug_stress_mode") {
+                        DebugStressModeSettingItem()
+                    }
+                    item(key = "dev_safe_video_mode") {
+                        SafeVideoModeSettingItem()
+                    }
+                    item(key = "dev_audio_glitch_log") {
+                        AudioGlitchLogSettingItem()
+                    }
+                    item(key = "dev_show_overlay_in_stream") {
+                        ShowOverlayDeveloperItem()
+                    }
+                    item(key = "dev_support_report") {
+                        SupportReportCard()
+                    }
+                    item(key = "dev_backup_export") {
+                        BackupExportCard()
+                    }
                 }
 
                 item(key = "about_footer") {
@@ -1057,164 +1045,88 @@ private fun VideoBitrateModeCard() {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun MicSourceSettingCard() {
-    val colors = KuTheme.colors
-    val context = LocalContext.current
-    val studioPrefs = remember(context) { StudioPreferences(context) }
-    val micSource by studioPrefs.micSourcePreference.collectAsStateWithLifecycle(
-        initialValue = studioPrefs.getMicSourcePreferenceSync()
-    )
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
-            .testTag("mic_source_card"),
-        colors = CardDefaults.cardColors(containerColor = colors.surface),
-        shape = RoundedCornerShape(16.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.Mic,
-                    contentDescription = "Mic source",
-                    tint = colors.primary,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Mic source",
-                        color = colors.textPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
-                    Text(
-                        text = "Choose Android audio input source. Auto uses standard MIC and falls back only if silenced.",
-                        color = colors.textMuted,
-                        fontSize = 11.sp
-                    )
-                }
-            }
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                MicSourcePreference.entries.forEach { pref ->
-                    key(pref.id) {
-                        val selected = micSource == pref
-                        FilterChip(
-                            selected = selected,
-                            onClick = {
-                                RtmpStreamEngine.getInstance(context).setMicSourcePreference(pref)
-                            },
-                            label = {
-                                Text(
-                                    text = pref.label,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = colors.primary,
-                                selectedLabelColor = Color.White
-                            ),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("mic_source_option_${pref.id.lowercase()}")
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EchoCancellationSettingCard() {
-    val colors = KuTheme.colors
     val context = LocalContext.current
     val studioPrefs = remember(context) { StudioPreferences(context) }
+    val engine = remember(context) { RtmpStreamEngine.getInstance(context) }
     val echoMode by studioPrefs.echoCancellationMode.collectAsStateWithLifecycle(
         initialValue = studioPrefs.getEchoCancellationModeSync()
     )
+    val isExternalOutputConnected by engine.isExternalAudioOutputConnected.collectAsStateWithLifecycle()
 
+    LaunchedEffect(engine) {
+        engine.refreshAudioOutputRoute(context)
+    }
+
+    val effectiveMode = echoMode.resolveForExternalAudioRoute(isExternalOutputConnected)
+    val isEchoEnabled = effectiveMode == EchoCancellationMode.STRONG
+
+    SettingSwitchCard(
+        title = "Echo Cancellation",
+        subtitle = "Enable it if doing live without earphone",
+        icon = Icons.Rounded.GraphicEq,
+        checked = isEchoEnabled,
+        onCheckedChange = { enabled ->
+            val nextMode = if (enabled) EchoCancellationMode.STRONG else EchoCancellationMode.OFF
+            engine.setEchoCancellationMode(nextMode)
+        },
+        modifier = Modifier.testTag("echo_cancellation_card"),
+        switchModifier = Modifier.testTag("echo_cancellation_switch")
+    )
+}
+
+@Composable
+private fun DeveloperSettingsToggleCard(
+    expanded: Boolean,
+    onToggle: () -> Unit
+) {
+    val colors = KuTheme.colors
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
             .border(1.dp, colors.border, RoundedCornerShape(16.dp))
-            .testTag("echo_cancellation_card"),
+            .clickable(onClick = onToggle)
+            .testTag("developer_settings_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
         shape = RoundedCornerShape(16.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.GraphicEq,
-                    contentDescription = "Echo Cancellation",
-                    tint = colors.primary,
-                    modifier = Modifier.size(22.dp)
+            Icon(
+                imageVector = Icons.Rounded.Code,
+                contentDescription = "Developer Settings",
+                tint = colors.primary,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Developer Settings",
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
                 )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Echo Cancellation",
-                        color = colors.textPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
-                    Text(
-                        text = "Experimental. Reduces echo of teammates' voice. May slightly affect your voice. Use earphones for the cleanest voice.",
-                        color = colors.textMuted,
-                        fontSize = 11.sp
-                    )
-                }
+                Text(
+                    text = if (expanded) "Tap to hide advanced debug, report, and backup tools" else "Debug tools, logs, session report, and backup",
+                    color = colors.textMuted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                EchoCancellationMode.entries.forEach { mode ->
-                    key(mode.id) {
-                        val selected = echoMode == mode
-                        FilterChip(
-                            selected = selected,
-                            onClick = {
-                                RtmpStreamEngine.getInstance(context).setEchoCancellationMode(mode)
-                            },
-                            label = {
-                                Text(
-                                    text = mode.label,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = colors.primary,
-                                selectedLabelColor = Color.White
-                            ),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("echo_cancellation_option_${mode.id.lowercase()}")
-                        )
-                    }
-                }
-            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = if (expanded) "Collapse Developer Settings" else "Expand Developer Settings",
+                tint = colors.textMuted
+            )
         }
     }
 }
@@ -1485,7 +1397,9 @@ private fun ShowOverlayDeveloperItem() {
                 ?.compositor
                 ?.showOverlayInStream = show
             scope.launch { studioPrefs.setShowOverlayInStream(show) }
-        }
+        },
+        modifier = Modifier.testTag("show_overlay_in_stream_switch_card"),
+        switchModifier = Modifier.testTag("show_overlay_in_stream_switch")
     )
 }
 

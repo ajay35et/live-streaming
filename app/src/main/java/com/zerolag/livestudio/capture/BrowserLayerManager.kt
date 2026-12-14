@@ -866,6 +866,9 @@ class BrowserLayerManager(
                             updateCompatibleWindowAndBuffers(existing, resizeWindow = sizeChanged)
                         }
                     }
+                    if (wasInactive || effectiveMuteChanged) {
+                        applyEffectiveMute(existing, hasInternalCapture)
+                    }
                     if (wasInactive) {
                         if (!existing.isPaused && !isGloballyPaused) {
                             try {
@@ -896,9 +899,6 @@ class BrowserLayerManager(
                         if (!existing.isPaused && !isGloballyPaused && existing.effectiveRenderMode == RenderMode.COMPATIBLE) {
                             captureCompatibleFrameOnce(existing)
                         }
-                    }
-                    if (effectiveMuteChanged) {
-                        applyEffectiveMute(existing, hasInternalCapture)
                     }
                     publishStats(existing)
                     if (existing.effectiveRenderMode == RenderMode.COMPATIBLE) {
@@ -947,6 +947,7 @@ class BrowserLayerManager(
     private fun deactivateHolderPreservingState(holder: BrowserHolder) {
         holder.isActiveInScene = false
         holder.isPaused = true
+        holder.lastEffectiveMuted = true
         holder.inactiveSinceMs = clockMs()
         holder.trailingFramePending.set(false)
         holder.gpuTrailingRunnable?.let { holder.gpuHandler?.removeCallbacks(it) }
@@ -955,11 +956,14 @@ class BrowserLayerManager(
         removeStats(holder.sourceId)
         CrashReportManager.recordBreadcrumb(TAG, "browser=${holder.sourceId} pausedInBackground ${holder.redactedUrl}")
         runOnMain {
+            if (holder.isReleased || holder.isActiveInScene) return@runOnMain
             cancelHeartbeat(holder)
             holder.captureRunnable?.let { mainHandler.removeCallbacks(it) }
             holder.captureRunnable = null
             holder.gpuTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
             holder.gpuTimeoutRunnable = null
+            setWebViewMutedDirect(holder.webView, true)
+            holder.lastEffectiveMuted = true
             try {
                 holder.webView?.onPause()
             } catch (_: Throwable) {}
@@ -1029,12 +1033,18 @@ class BrowserLayerManager(
         runOnMain {
             for (holder in activeHolders.values) {
                 if (!holder.isReleased) {
-                    applyEffectiveMute(holder, hasInternalCapture)
+                    if (holder.isActiveInScene) {
+                        applyEffectiveMute(holder, hasInternalCapture)
+                    } else {
+                        setWebViewMutedDirect(holder.webView, true)
+                        holder.lastEffectiveMuted = true
+                    }
                 }
             }
             for (holder in stagedHolders.values) {
                 if (!holder.isReleased) {
-                    applyEffectiveMute(holder, hasInternalCapture)
+                    setWebViewMutedDirect(holder.webView, true)
+                    holder.lastEffectiveMuted = true
                 }
             }
         }
@@ -1206,7 +1216,12 @@ class BrowserLayerManager(
             presentation.show()
             holder.isAttachedToWindow = true
 
-            applyEffectiveMute(holder, hasInternalCapture)
+            if (holder.isActiveInScene && !holder.isStaged) {
+                applyEffectiveMute(holder, hasInternalCapture)
+            } else {
+                setWebViewMutedDirect(webView, true)
+                holder.lastEffectiveMuted = true
+            }
             if (!holder.isPaused && (!isGloballyPaused || holder.isStaged)) {
                 try {
                     webView.resumeTimers()
@@ -1287,7 +1302,7 @@ class BrowserLayerManager(
             } catch (_: Throwable) {}
             return@OnImageAvailableListener
         }
-        if (holder.isPaused || (isGloballyPaused && !holder.isStaged)) {
+        if (holder.isPaused || (isGloballyPaused && !holder.isStaged) || (!holder.isActiveInScene && !holder.isStaged)) {
             try {
                 reader.acquireLatestImage()?.close()
             } catch (_: Throwable) {}
@@ -1704,7 +1719,12 @@ class BrowserLayerManager(
         holder.webView = webView
 
         attachToOffscreenOverlayIfPermitted(holder)
-        applyEffectiveMute(holder, hasInternalCapture)
+        if (holder.isActiveInScene && !holder.isStaged) {
+            applyEffectiveMute(holder, hasInternalCapture)
+        } else {
+            setWebViewMutedDirect(webView, true)
+            holder.lastEffectiveMuted = true
+        }
 
         if (!holder.isPaused && (!isGloballyPaused || holder.isStaged)) {
             try {
@@ -1782,7 +1802,12 @@ class BrowserLayerManager(
                 if (holder.isReleased || (activeHolders[holder.sourceId] !== holder && stagedHolders[holder.sourceId] !== holder)) return
                 holder.pageFinishedAtMs = clockMs()
                 holder.consecutiveBlankCount = 0
-                applyEffectiveMute(holder, lastHasInternalCapture)
+                if (holder.isActiveInScene && !holder.isStaged) {
+                    applyEffectiveMute(holder, lastHasInternalCapture)
+                } else {
+                    setWebViewMutedDirect(view ?: holder.webView, true)
+                    holder.lastEffectiveMuted = true
+                }
                 Log.i(TAG, "Browser layer ${holder.sourceId} (${holder.effectiveRenderMode.name}) onPageFinished at=${holder.pageFinishedAtMs}ms url=${holder.redactedUrl}")
                 CrashReportManager.recordBreadcrumb(
                     TAG,
@@ -2216,18 +2241,23 @@ class BrowserLayerManager(
         mainHandler.postDelayed(runnable, intervalMs)
     }
 
+    private fun setWebViewMutedDirect(webView: WebView?, muted: Boolean) {
+        if (webView == null) return
+        try {
+            val method = webView.javaClass.getMethod("setAudioMuted", Boolean::class.javaPrimitiveType)
+            method.invoke(webView, muted)
+        } catch (_: Throwable) {}
+        try {
+            webView.evaluateJavascript(buildMuteJavaScript(muted), null)
+        } catch (_: Throwable) {}
+    }
+
     private fun applyEffectiveMute(holder: BrowserHolder, hasInternalCapture: Boolean) {
         val webView = holder.webView ?: return
         val effectiveMuted = computeEffectiveMuted(holder.isMuted, lastGlobalInternalMuted)
         holder.lastEffectiveMuted = effectiveMuted
 
-        try {
-            val method = webView.javaClass.getMethod("setAudioMuted", Boolean::class.javaPrimitiveType)
-            method.invoke(webView, effectiveMuted)
-        } catch (_: Throwable) {}
-        try {
-            webView.evaluateJavascript(buildMuteJavaScript(effectiveMuted), null)
-        } catch (_: Throwable) {}
+        setWebViewMutedDirect(webView, effectiveMuted)
 
         Log.i(
             TAG,
@@ -2268,6 +2298,8 @@ class BrowserLayerManager(
         val webView = holder.webView
         holder.webView = null
         if (webView != null) {
+            setWebViewMutedDirect(webView, true)
+            holder.lastEffectiveMuted = true
             try { webView.stopLoading() } catch (_: Throwable) {}
             try { webView.loadUrl("about:blank") } catch (_: Throwable) {}
             if (holder.isAttachedToWindow && pres == null) {
@@ -2328,20 +2360,29 @@ class BrowserLayerManager(
     }
 
     private fun updateGlobalTimersState() {
+        val activeRunningHolder = activeHolders.values.firstOrNull {
+            !it.isReleased && it.isActiveInScene && !it.isPaused && !isGloballyPaused && it.webView != null
+        }
+        val stagedRunningHolder = stagedHolders.values.firstOrNull { !it.isReleased && it.webView != null }
+        val targetRunningHolder = activeRunningHolder ?: stagedRunningHolder
         val anyRunning = activeHolders.values.any { !it.isReleased && it.isActiveInScene && !it.isPaused && !isGloballyPaused } ||
             stagedHolders.values.any { !it.isReleased }
         if (anyRunning) {
-            val wv = activeHolders.values.firstOrNull { !it.isReleased && it.isActiveInScene && it.webView != null }?.webView
-                ?: stagedHolders.values.firstOrNull { !it.isReleased && it.webView != null }?.webView
-            wv?.let {
+            targetRunningHolder?.let { holder ->
                 runOnMain {
-                    try { it.resumeTimers() } catch (_: Throwable) {}
+                    val stillEligible = !holder.isReleased &&
+                        ((holder.isActiveInScene && !holder.isPaused && !isGloballyPaused) || holder.isStaged)
+                    if (!stillEligible) return@runOnMain
+                    try { holder.webView?.resumeTimers() } catch (_: Throwable) {}
                 }
             }
         } else {
             val anyRemainingWebView = activeHolders.values.firstOrNull { it.webView != null }?.webView
             if (anyRemainingWebView != null) {
                 runOnMain {
+                    val stillNoneRunning = activeHolders.values.none { !it.isReleased && it.isActiveInScene && !it.isPaused && !isGloballyPaused } &&
+                        stagedHolders.values.none { !it.isReleased }
+                    if (!stillNoneRunning) return@runOnMain
                     try { anyRemainingWebView.pauseTimers() } catch (_: Throwable) {}
                 }
             }

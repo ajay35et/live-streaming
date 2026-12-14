@@ -627,4 +627,243 @@ class BrowserLayerManagerTest {
         mgr.releaseAll()
         Shadows.shadowOf(Looper.getMainLooper()).idle()
     }
+
+    @Test
+    fun `active browser stays unmuted while deactivate mutes before pause and teardown mutes before destroy`() {
+        val events = mutableListOf<String>()
+        class RecordingWebView(ctx: Context) : android.webkit.WebView(ctx) {
+            @Suppress("unused")
+            fun setAudioMuted(muted: Boolean) {
+                events.add("setAudioMuted:$muted")
+            }
+
+            override fun evaluateJavascript(script: String, resultCallback: android.webkit.ValueCallback<String>?) {
+                val mutedFlag = when {
+                    script.contains("__zeroLagMuted = true") -> "true"
+                    script.contains("__zeroLagMuted = false") -> "false"
+                    else -> "other"
+                }
+                events.add("evalJs:$mutedFlag")
+            }
+
+            override fun onPause() {
+                events.add("onPause")
+                super.onPause()
+            }
+
+            override fun stopLoading() {
+                events.add("stopLoading")
+                super.stopLoading()
+            }
+
+            override fun destroy() {
+                events.add("destroy")
+                super.destroy()
+            }
+        }
+
+        val mgr = BrowserLayerManager(
+            context = context,
+            compositor = compositor,
+            canDrawOverlaysChecker = { false }
+        )
+        val src1 = SourceEntity(
+            id = 501L,
+            sceneId = 1L,
+            sourceType = SourceType.BROWSER,
+            sourceName = "Alerts Scene 1",
+            configJson = BrowserLayerManager.buildConfigJson(
+                url = "https://streamelements.com/overlay/alerts1",
+                autoRefresh = false,
+                muted = false
+            )
+        )
+        val src2 = SourceEntity(
+            id = 502L,
+            sceneId = 2L,
+            sourceType = SourceType.BROWSER,
+            sourceName = "Alerts Scene 2",
+            configJson = BrowserLayerManager.buildConfigJson(
+                url = "https://streamelements.com/overlay/alerts2",
+                autoRefresh = false,
+                muted = false
+            )
+        )
+
+        // Active scene layer remains unmuted even when internal capture is active
+        mgr.syncSources(listOf(src1), isInternalMuted = false, hasInternalCapture = true)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        val holder1 = mgr.getHolderForTest(501L)!!
+        assertEquals(false, holder1.lastEffectiveMuted)
+
+        val oldWebView1 = holder1.webView
+        val recordingWv1 = RecordingWebView(context)
+        holder1.webView = recordingWv1
+        oldWebView1?.destroy()
+        events.clear()
+
+        // Switching scene away with autoRefresh=false preserves holder but mutes WebView before onPause()
+        mgr.syncSources(listOf(src2), isInternalMuted = false, hasInternalCapture = true)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(holder1.isActiveInScene)
+        assertEquals(true, holder1.lastEffectiveMuted)
+        val muteAudioIdx = events.indexOf("setAudioMuted:true")
+        val muteJsIdx = events.indexOf("evalJs:true")
+        val pauseIdx = events.indexOf("onPause")
+        assertTrue("Expected setAudioMuted(true) before onPause, events=$events", muteAudioIdx in 0 until pauseIdx)
+        assertTrue("Expected mute JS before onPause, events=$events", muteJsIdx in 0 until pauseIdx)
+
+        // Global internal audio updates while holder is inactive must NOT unmute the preserved inactive holder
+        events.clear()
+        mgr.updateInternalAudio(isInternalMuted = false, hasInternalCapture = true)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(true, holder1.lastEffectiveMuted)
+        assertFalse("Inactive holder must not be unmuted, events=$events", events.contains("setAudioMuted:false"))
+
+        // Switching back to Scene 1 reactivates holder and restores unmuted state via applyEffectiveMute
+        events.clear()
+        mgr.syncSources(listOf(src1), isInternalMuted = false, hasInternalCapture = true)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(holder1.isActiveInScene)
+        assertEquals(false, holder1.lastEffectiveMuted)
+        assertTrue("Expected setAudioMuted(false) on reactivation, events=$events", events.contains("setAudioMuted:false"))
+        assertTrue("Expected unmute JS on reactivation, events=$events", events.contains("evalJs:false"))
+
+        // GPU -> COMPATIBLE fallback must mute dying WebView before stopLoading/destroy
+        val recordingGpuWv = RecordingWebView(context)
+        holder1.webView = recordingGpuWv
+        recordingWv1.destroy()
+        events.clear()
+
+        mgr.fallbackGpuToCompatible(holder1, reason = "gpu_no_frame_3s", hasInternalCapture = true)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val tdMuteIdx = events.indexOf("setAudioMuted:true")
+        val tdMuteJsIdx = events.indexOf("evalJs:true")
+        val stopIdx = events.indexOf("stopLoading")
+        val destroyIdx = events.indexOf("destroy")
+        assertTrue("Expected setAudioMuted(true) before stopLoading/destroy, events=$events", tdMuteIdx >= 0 && tdMuteIdx < stopIdx && tdMuteIdx < destroyIdx)
+        assertTrue("Expected mute JS before stopLoading/destroy, events=$events", tdMuteJsIdx >= 0 && tdMuteJsIdx < stopIdx && tdMuteJsIdx < destroyIdx)
+        // Newly created COMPATIBLE holder should still be active & unmuted
+        assertEquals(false, holder1.lastEffectiveMuted)
+
+        mgr.releaseAll()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun `switching between scenes via commitStagedSources strictly silences old scene and never resumes inactive timers`() {
+        val log = mutableListOf<String>()
+        class TrackedWebView(ctx: Context, private val label: String) : android.webkit.WebView(ctx) {
+            @Suppress("unused")
+            fun setAudioMuted(muted: Boolean) {
+                log.add("$label:setAudioMuted:$muted")
+            }
+
+            override fun evaluateJavascript(script: String, resultCallback: android.webkit.ValueCallback<String>?) {
+                val mutedFlag = when {
+                    script.contains("__zeroLagMuted = true") -> "true"
+                    script.contains("__zeroLagMuted = false") -> "false"
+                    else -> "other"
+                }
+                log.add("$label:evalJs:$mutedFlag")
+            }
+
+            override fun onPause() {
+                log.add("$label:onPause")
+                super.onPause()
+            }
+
+            override fun onResume() {
+                log.add("$label:onResume")
+                super.onResume()
+            }
+
+            override fun resumeTimers() {
+                log.add("$label:resumeTimers")
+                super.resumeTimers()
+            }
+        }
+
+        val mgr = BrowserLayerManager(
+            context = context,
+            compositor = compositor,
+            canDrawOverlaysChecker = { false }
+        )
+        val sceneASrc = SourceEntity(
+            id = 601L,
+            sceneId = 10L,
+            sourceType = SourceType.BROWSER,
+            sourceName = "Scene A Alerts",
+            configJson = BrowserLayerManager.buildConfigJson(
+                url = "https://streamelements.com/overlay/sceneA",
+                autoRefresh = false,
+                muted = false
+            )
+        )
+        val sceneBSrc = SourceEntity(
+            id = 602L,
+            sceneId = 20L,
+            sourceType = SourceType.BROWSER,
+            sourceName = "Scene B Alerts",
+            configJson = BrowserLayerManager.buildConfigJson(
+                url = "https://streamelements.com/overlay/sceneB",
+                autoRefresh = false,
+                muted = false
+            )
+        )
+
+        // Activate Scene A
+        mgr.syncSources(listOf(sceneASrc), isInternalMuted = false, hasInternalCapture = true)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        val holderA = mgr.getHolderForTest(601L)!!
+        val oldWvA = holderA.webView
+        holderA.webView = TrackedWebView(context, "A")
+        oldWvA?.destroy()
+
+        // Stage Scene B (must stay silent while staged)
+        mgr.stageSources(listOf(sceneBSrc), isInternalMuted = false, hasInternalCapture = true) {}
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        log.clear()
+        // Switch Scene A -> Scene B via commitStagedSources
+        mgr.commitStagedSources(listOf(sceneBSrc), isInternalMuted = false, hasInternalCapture = true)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(holderA.isActiveInScene)
+        assertTrue(holderA.isPaused)
+        assertEquals(true, holderA.lastEffectiveMuted)
+        val aMuteIdx = log.indexOf("A:setAudioMuted:true")
+        val aPauseIdx = log.indexOf("A:onPause")
+        assertTrue("Scene A must be muted before pause, log=$log", aMuteIdx in 0 until aPauseIdx)
+        assertFalse("Inactive Scene A must never receive resumeTimers(), log=$log", log.contains("A:resumeTimers"))
+
+        val holderB = mgr.getHolderForTest(602L)!!
+        assertTrue(holderB.isActiveInScene)
+        assertEquals(false, holderB.lastEffectiveMuted)
+        val oldWvB = holderB.webView
+        holderB.webView = TrackedWebView(context, "B")
+        oldWvB?.destroy()
+
+        // Switch Scene B -> Scene A
+        log.clear()
+        mgr.commitStagedSources(listOf(sceneASrc), isInternalMuted = false, hasInternalCapture = true)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(holderB.isActiveInScene)
+        assertEquals(true, holderB.lastEffectiveMuted)
+        assertTrue(log.contains("B:setAudioMuted:true"))
+        assertTrue(log.contains("B:onPause"))
+        assertFalse("Inactive Scene B must never receive resumeTimers(), log=$log", log.contains("B:resumeTimers"))
+
+        assertTrue(holderA.isActiveInScene)
+        assertEquals(false, holderA.lastEffectiveMuted)
+        val aUnmuteIdx = log.indexOf("A:setAudioMuted:false")
+        val aResumeIdx = log.indexOf("A:onResume")
+        assertTrue("Scene A must unmute before onResume, log=$log", aUnmuteIdx in 0 until aResumeIdx)
+
+        mgr.releaseAll()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
 }

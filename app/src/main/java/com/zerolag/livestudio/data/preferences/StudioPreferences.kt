@@ -505,7 +505,7 @@ class StudioPreferences(private val context: Context) {
 
     fun getEchoCancellationModeSync(): EchoCancellationMode {
         val raw = context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
-            .getString("echo_cancellation_mode", EchoCancellationMode.STANDARD.id)
+            .getString("echo_cancellation_mode", EchoCancellationMode.AUTO.id)
         return EchoCancellationMode.fromString(raw)
     }
 
@@ -527,7 +527,7 @@ class StudioPreferences(private val context: Context) {
 
     fun getInternalVolumeSync(): Float {
         return context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
-            .getFloat("internal_volume", 0.8f)
+            .getFloat("internal_volume", 0.9f)
             .coerceIn(0f, 1f)
     }
 
@@ -555,7 +555,7 @@ class StudioPreferences(private val context: Context) {
 
     fun isMicAgcEnabledSync(): Boolean {
         return context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
-            .getBoolean("mic_agc_enabled", true)
+            .getBoolean("mic_agc_enabled", false)
     }
 
     fun getMicAgcStrengthSync(): DspStrength {

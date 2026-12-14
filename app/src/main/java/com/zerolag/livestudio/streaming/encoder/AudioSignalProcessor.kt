@@ -114,8 +114,9 @@ class NoiseGateExpander(
 ) {
     companion object {
         const val ATTACK_MS = 5.0f
-        const val RELEASE_MS = 150.0f
-        const val FLOOR_GAIN_MINUS_20DB = 0.1f // 10^(-20/20)
+        const val RELEASE_MS = 220.0f
+        const val FLOOR_GAIN_MINUS_12DB = 0.25118864f // 10^(-12/20)
+        const val FLOOR_GAIN_MINUS_20DB = 0.1f        // legacy reference
     }
 
     private var sampleRate = sampleRateHz.coerceAtLeast(8000)
@@ -158,18 +159,14 @@ class NoiseGateExpander(
     }
 
     private fun openThresholdDb(): Float = when (strength) {
-        DspStrength.LOW -> -54f
-        DspStrength.MEDIUM -> -48f
-        DspStrength.HIGH -> -40f
+        DspStrength.LOW -> -58f
+        DspStrength.MEDIUM -> -52f
+        DspStrength.HIGH -> -46f
     }
 
     private fun closeThresholdDb(): Float = openThresholdDb() - 6f
 
-    private fun floorGain(): Float = when (strength) {
-        DspStrength.LOW -> 0.25118864f // -12 dB
-        DspStrength.MEDIUM -> FLOOR_GAIN_MINUS_20DB // -20 dB
-        DspStrength.HIGH -> FLOOR_GAIN_MINUS_20DB // -20 dB
-    }
+    private fun floorGain(): Float = FLOOR_GAIN_MINUS_12DB
 
     fun processSample(normalizedSample: Float): Float {
         if (!enabled) {
@@ -208,20 +205,20 @@ class MicAgc(
     sampleRateHz: Int = 48000
 ) {
     companion object {
-        const val MAX_GAIN_LINEAR = 3.9810717f // +12 dB
+        const val MAX_GAIN_LINEAR = 1.5f       // +3.5 dB cap to prevent wired mic distortion
         const val MIN_GAIN_LINEAR = 0.5f       // -6 dB
-        const val SILENCE_FREEZE_RMS = 0.001f  // -60 dBFS
+        const val SILENCE_FREEZE_RMS = 0.008f  // ~-42 dBFS: never amplify room/fan noise during pauses
     }
 
     private var sampleRate = sampleRateHz.coerceAtLeast(8000)
-    private var rmsSqAvg = 0.01f
+    private var rmsSqAvg = 0.0f
     private var rmsCoeff = 0f
     private var gainSlowAttackCoeff = 0f
     private var gainFastReleaseCoeff = 0f
     private var currentGain = 1.0f
 
     @Volatile
-    var enabled: Boolean = true
+    var enabled: Boolean = false
 
     @Volatile
     var strength: DspStrength = DspStrength.MEDIUM
@@ -244,7 +241,7 @@ class MicAgc(
     }
 
     fun reset() {
-        rmsSqAvg = 0.01f
+        rmsSqAvg = 0.0f
         currentGain = 1.0f
         currentGainDb = 0f
     }
@@ -256,9 +253,9 @@ class MicAgc(
     }
 
     private fun maxGain(): Float = when (strength) {
-        DspStrength.LOW -> 1.9952623f     // +6 dB
-        DspStrength.MEDIUM -> MAX_GAIN_LINEAR // +12 dB
-        DspStrength.HIGH -> MAX_GAIN_LINEAR   // +12 dB
+        DspStrength.LOW -> 1.25f            // +1.9 dB
+        DspStrength.MEDIUM -> 1.35f         // +2.6 dB
+        DspStrength.HIGH -> MAX_GAIN_LINEAR // +3.5 dB
     }
 
     fun processSample(normalizedSample: Float, gateOpen: Boolean): Float {

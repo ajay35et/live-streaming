@@ -7,6 +7,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
@@ -360,6 +362,7 @@ class LiveStreamService : Service() {
         super.onCreate()
         createNotificationChannel()
         observeStreamState()
+        registerAudioOutputRouteMonitor()
     }
 
     private var hasBeenActive = false
@@ -372,6 +375,7 @@ class LiveStreamService : Service() {
     private val audioRecordingLock = Any()
     private var audioRecordingThread: HandlerThread? = null
     private var audioRecordingCallback: AudioManager.AudioRecordingCallback? = null
+    private var audioDeviceCallback: AudioDeviceCallback? = null
     private var lastDualMicWarningElapsedMs: Long = Long.MIN_VALUE
     private var micRecoveryJob: Job? = null
     private var postStartMicWatchdogJob: Job? = null
@@ -470,7 +474,55 @@ class LiveStreamService : Service() {
         audioRecordingCallback != null
     }
 
-    private fun isDualMicAccessibilityActive(): Boolean {
+    internal fun isAudioDeviceMonitorRegisteredForTest(): Boolean = synchronized(audioRecordingLock) {
+        audioDeviceCallback != null
+    }
+
+    internal fun registerAudioOutputRouteMonitor() {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val handler = Handler(Looper.getMainLooper())
+        synchronized(audioRecordingLock) {
+            if (audioDeviceCallback != null) return
+            val callback = object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                    RtmpStreamEngine.getExistingInstanceOrNull()?.refreshAudioOutputRoute(applicationContext)
+                }
+
+                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                    RtmpStreamEngine.getExistingInstanceOrNull()?.refreshAudioOutputRoute(applicationContext)
+                }
+            }
+            try {
+                am.registerAudioDeviceCallback(callback, handler)
+                audioDeviceCallback = callback
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to register AudioDeviceCallback: ${e.message}")
+            }
+        }
+        RtmpStreamEngine.getExistingInstanceOrNull()?.refreshAudioOutputRoute(applicationContext)
+    }
+
+    internal fun unregisterAudioOutputRouteMonitor() {
+        val cb: AudioDeviceCallback? = synchronized(audioRecordingLock) {
+            audioDeviceCallback.also { audioDeviceCallback = null }
+        }
+        if (cb != null) {
+            try {
+                val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                am?.unregisterAudioDeviceCallback(cb)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to unregister AudioDeviceCallback: ${e.message}")
+            }
+        }
+    }
+
+    internal fun isDualMicAccessibilityActive(): Boolean {
+        val prefEnabled = try {
+            StudioPreferences(applicationContext).isDualMicEnabledSync()
+        } catch (_: Exception) {
+            false
+        }
+        if (!prefEnabled) return false
         return try {
             DualMicAccessibilityService.isServiceConnected.value ||
                 DualMicAccessibilityService.isAccessibilityEnabledInSystem(applicationContext)
@@ -574,7 +626,7 @@ class LiveStreamService : Service() {
         evaluateDualMicConflictAndNotify(
             configs = snapshots,
             isStreamLive = isStreamLive,
-            isDualMicActive = isDualMicAccessibilityOn,
+            isDualMicActive = isDualMicPrefEnabled && isDualMicAccessibilityOn,
             ownSessionIds = ownSessionIds,
             internalSessionId = internalSessionId
         )
@@ -723,7 +775,7 @@ class LiveStreamService : Service() {
                 it == StreamState.LIVE || it == StreamState.STALLED
             }
             val isDualMicPrefOn = StudioPreferences(applicationContext).isDualMicEnabledSync()
-            val isDualMicAccOn = isDualMicAccessibilityActive()
+            val isDualMicEffectiveOn = isDualMicAccessibilityActive()
             val snapshots = toRecordingSnapshots(configs)
             val ownIds = engine.getOwnAudioSessionIds()
             val otherSilenced = isOtherAppMicSilenced(snapshots, ownIds)
@@ -731,11 +783,11 @@ class LiveStreamService : Service() {
                 snapshots = snapshots,
                 isStreamLive = isLive,
                 isDualMicPrefEnabled = isDualMicPrefOn,
-                isDualMicAccessibilityOn = isDualMicAccOn,
+                isDualMicAccessibilityOn = isDualMicEffectiveOn,
                 ownSessionIds = ownIds,
                 ownMicSessionId = engine.getMicAudioSessionId(),
                 internalSessionId = engine.getInternalAudioSessionId(),
-                recreateMicAction = { source -> engine.recreateMicAudioRecord(source, dualMicActive = isDualMicAccOn) },
+                recreateMicAction = { source -> engine.recreateMicAudioRecord(source, dualMicActive = isDualMicEffectiveOn) },
                 onDiagnosticsUpdated = { silenced, otherSource ->
                     engine.updateDualMicRecordingDiagnostics(silenced, otherSource, otherSilenced)
                 },
@@ -925,6 +977,22 @@ class LiveStreamService : Service() {
         micRecoveryJob = null
         micRecoveryExhausted = false
         hasStartedPostStartWatchdogForSession = false
+        val isDualMicPrefOn = try {
+            StudioPreferences(applicationContext).isDualMicEnabledSync()
+        } catch (_: Exception) {
+            false
+        }
+        if (!isDualMicPrefOn) {
+            postStartMicWatchdogJob?.cancel()
+            postStartMicWatchdogJob = null
+            if (engine.isMicCreatedWithDualMicActive()) {
+                val standardSource = StudioPreferences(applicationContext)
+                    .getMicSourcePreferenceSync()
+                    .androidAudioSource()
+                engine.recreateMicAudioRecord(standardSource, dualMicActive = false)
+            }
+            return null
+        }
         val preferred = engine.getSessionWorkingMicSource()
             ?: StudioPreferences(applicationContext).getMicSourcePreferenceSync().androidAudioSource()
         val ordered = listOf(preferred, MediaRecorder.AudioSource.MIC).distinct()
@@ -1469,9 +1537,9 @@ class LiveStreamService : Service() {
                 wasConnected = connected
                 val dualMicPrefOn = StudioPreferences(applicationContext).isDualMicEnabledSync()
                 val isLiveNow = engine.isSessionLive()
-                if (connected) {
+                if (connected && dualMicPrefOn) {
                     FloatingControlManager.getInstance(applicationContext).dismissDualMicWarningPill()
-                    if (isLiveNow && dualMicPrefOn) {
+                    if (isLiveNow) {
                         micRecoveryJob?.cancel()
                         micRecoveryJob = null
                         micRecoveryExhausted = false
@@ -1481,6 +1549,8 @@ class LiveStreamService : Service() {
                         }
                         startPostStartMicSilenceWatchdog()
                     }
+                } else if (!dualMicPrefOn && isLiveNow && engine.isMicCreatedWithDualMicActive()) {
+                    engine.onDualMicPreferenceChanged(false)
                 }
                 val notice = handleDualMicConnectionChangedDuringLive(
                     isConnected = connected,
@@ -1490,6 +1560,35 @@ class LiveStreamService : Service() {
                 if (notice != null) {
                     Log.w(TAG, notice)
                     updateNotification(notice)
+                }
+            }
+        }
+        serviceScope.launch {
+            var prevPref: Boolean? = null
+            StudioPreferences(applicationContext).dualMicEnabled.collect { prefEnabled ->
+                val wasEnabled = prevPref
+                prevPref = prefEnabled
+                val isLiveNow = engine.isSessionLive()
+                if (!prefEnabled) {
+                    micRecoveryJob?.cancel()
+                    micRecoveryJob = null
+                    postStartMicWatchdogJob?.cancel()
+                    postStartMicWatchdogJob = null
+                    micRecoveryExhausted = false
+                    hasStartedPostStartWatchdogForSession = false
+                    wasDualMicConnectedWhileLive = false
+                    hasShownDualMicDisconnectedNotice = false
+                    if (wasEnabled != null && isLiveNow && engine.isMicCreatedWithDualMicActive()) {
+                        engine.onDualMicPreferenceChanged(false)
+                    }
+                } else if (wasEnabled == false && isDualMicAccessibilityActive()) {
+                    FloatingControlManager.getInstance(applicationContext).dismissDualMicWarningPill()
+                    if (isLiveNow) {
+                        startPostStartMicSilenceWatchdog()
+                        if (!engine.isMicCreatedWithDualMicActive()) {
+                            engine.onDualMicPreferenceChanged(true)
+                        }
+                    }
                 }
             }
         }
@@ -1736,6 +1835,7 @@ class LiveStreamService : Service() {
     override fun onDestroy() {
         clearForegroundReadyState()
         unregisterAudioRecordingMonitor()
+        unregisterAudioOutputRouteMonitor()
         stopSessionMaintenanceLoop()
         releaseLocks()
         removeKeepScreenOnOverlay()

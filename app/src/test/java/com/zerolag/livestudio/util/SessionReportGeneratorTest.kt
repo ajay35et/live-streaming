@@ -307,8 +307,15 @@ class SessionReportGeneratorTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("general_settings_list")
+            .performScrollToNode(hasTestTag("developer_settings_card"))
+        composeRule.onNodeWithText("Developer Settings").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("support_report_card").assertCountEquals(0)
+        composeRule.onNodeWithTag("developer_settings_card").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("general_settings_list")
             .performScrollToNode(hasTestTag("support_report_card"))
-        composeRule.onNodeWithText("SUPPORT / REPORT").assertIsDisplayed()
+        composeRule.onNodeWithTag("support_report_card").assertIsDisplayed()
         composeRule.onNodeWithTag("share_report_button").assertIsDisplayed().assertIsEnabled()
         composeRule.onNodeWithTag("copy_report_button").assertIsDisplayed().assertIsEnabled()
         composeRule.onNodeWithTag("clear_old_reports_button").assertIsDisplayed().assertIsEnabled()

@@ -3,6 +3,7 @@ package com.zerolag.livestudio.util
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Build
 import com.zerolag.livestudio.data.models.AudioEffectAttachStatus
 import com.zerolag.livestudio.data.models.EchoCancellationMode
 import java.text.SimpleDateFormat
@@ -42,7 +43,7 @@ object AudioGlitchLogger {
 
     data class AudioContextSnapshot(
         val micSource: String = "MIC",
-        val echoMode: EchoCancellationMode = EchoCancellationMode.STANDARD,
+        val echoMode: EchoCancellationMode = EchoCancellationMode.AUTO,
         val aecStatus: AudioEffectAttachStatus = AudioEffectAttachStatus.NOT_AVAILABLE,
         val nsStatus: AudioEffectAttachStatus = AudioEffectAttachStatus.NOT_AVAILABLE,
         val micVolumePercent: Int = 100,
@@ -183,6 +184,28 @@ object AudioGlitchLogger {
             if (hasWired) "wired" else "speaker"
         } catch (_: Exception) {
             "speaker"
+        }
+    }
+
+    fun isExternalAudioOutputDeviceType(deviceType: Int): Boolean {
+        return when (deviceType) {
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> true
+            else -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                deviceType == AudioDeviceInfo.TYPE_BLE_HEADSET
+        }
+    }
+
+    fun isExternalAudioOutputConnected(context: Context): Boolean {
+        return try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+            val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            outputs.any { isExternalAudioOutputDeviceType(it.type) }
+        } catch (_: Exception) {
+            false
         }
     }
 

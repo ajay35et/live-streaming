@@ -617,7 +617,7 @@ object BackupManager {
                 landscapeScreenLook = parseScreenLook("landscapeScreenLook"),
                 verticalScreenLook = parseScreenLook("verticalScreenLook"),
                 echoCancellationMode = if (s.has("echoCancellationMode")) {
-                    EchoCancellationMode.fromString(s.optString("echoCancellationMode", EchoCancellationMode.STANDARD.id))
+                    EchoCancellationMode.fromString(s.optString("echoCancellationMode", EchoCancellationMode.AUTO.id))
                 } else {
                     null
                 },

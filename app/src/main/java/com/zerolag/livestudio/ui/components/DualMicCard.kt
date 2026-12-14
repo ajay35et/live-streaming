@@ -60,7 +60,7 @@ internal fun formatDualMicDiagnosticsText(
     currentMicSource: String = "MIC",
     recoveryAttempts: Int = 0,
     usedVoiceRecognitionFallback: Boolean = false,
-    echoCancellationMode: EchoCancellationMode = EchoCancellationMode.STANDARD,
+    echoCancellationMode: EchoCancellationMode = EchoCancellationMode.AUTO,
     aecStatus: AudioEffectAttachStatus = AudioEffectAttachStatus.NOT_AVAILABLE,
     nsStatus: AudioEffectAttachStatus = AudioEffectAttachStatus.NOT_AVAILABLE
 ): String {

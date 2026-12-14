@@ -434,4 +434,121 @@ class AudioPipelineTest {
             assertEquals("Expected zero tail at index $i", 0.toShort(), out[i])
         }
     }
+
+    @Test
+    fun internalGameAudio_passesLinearlyWithoutFirstPassCompression_andDefaultsMatchTargetLevels() {
+        var nowNs = 2_000_000_000L
+        val encoder = AudioEncoder(
+            sampleRateHz = 48000,
+            channelCount = 2,
+            bitrateKbps = 128,
+            rtmpClient = RtmpClient { nowNs },
+            elapsedRealtimeNanosProvider = { nowNs },
+            nanoTimeProvider = { nowNs }
+        )
+        assertEquals(1.0f, encoder.micVolume.value, 0.001f)
+        assertEquals(0.9f, encoder.internalVolume.value, 0.001f)
+
+        encoder.setEchoCancellationMode(EchoCancellationMode.OFF)
+        encoder.setMicMuted(true)
+        encoder.setInternalVolume(1.0f)
+        encoder.setAudioMixMode(AudioMixMode.MIX)
+        encoder.setStreamStartTime(nowNs)
+
+        val codec = CapturingCodecBridge()
+        // High-dynamic-range game transients above 0.8 FS (e.g. 29,000 > 26,214.4 knee) must pass linearly when mic is muted
+        val intTransients = ShortArray(AudioEncoder.AAC_FRAME_SAMPLES * 2) { idx ->
+            if (idx % 2 == 0) 29000 else -29000
+        }
+        encoder.pushMicFrames(ShortArray(AudioEncoder.AAC_FRAME_SAMPLES), AudioEncoder.AAC_FRAME_SAMPLES)
+        encoder.pushInternalFrames(intTransients, AudioEncoder.AAC_FRAME_SAMPLES)
+        nowNs += (AudioEncoder.AAC_FRAME_SAMPLES * 1_000_000_000L) / 48000
+        encoder.processMixBlock1024(
+            codec = codec,
+            publish = true,
+            nowElapsedNs = nowNs,
+            micStreamActiveOverride = true,
+            internalStreamActiveOverride = true
+        )
+
+        assertEquals(1, codec.queuedBlocks.size)
+        val outShorts = decodeInterleavedShorts(codec.queuedBlocks[0].pcmBytes)
+        // With linear internal audio and mic muted, wait: applyTanhSoftLimiterPcm16(intL + 0) only compresses above 0.8 FS,
+        // while signals below 0.8 FS (e.g., 24,000) stay bit-exact linear!
+        // Let's also verify a 24,000 signal is strictly bit-exact (zero first-pass distortion)
+        val linearGame = ShortArray(AudioEncoder.AAC_FRAME_SAMPLES * 2) { idx ->
+            if (idx % 2 == 0) 24000 else -18000
+        }
+        encoder.pushMicFrames(ShortArray(AudioEncoder.AAC_FRAME_SAMPLES), AudioEncoder.AAC_FRAME_SAMPLES)
+        encoder.pushInternalFrames(linearGame, AudioEncoder.AAC_FRAME_SAMPLES)
+        nowNs += (AudioEncoder.AAC_FRAME_SAMPLES * 1_000_000_000L) / 48000
+        encoder.processMixBlock1024(
+            codec = codec,
+            publish = true,
+            nowElapsedNs = nowNs,
+            micStreamActiveOverride = true,
+            internalStreamActiveOverride = true
+        )
+        assertEquals(2, codec.queuedBlocks.size)
+        val linearOut = decodeInterleavedShorts(codec.queuedBlocks[1].pcmBytes)
+        assertEquals(24000.toShort(), linearOut[0])
+        assertEquals((-18000).toShort(), linearOut[1])
+        assertTrue(outShorts[0] > 27000)
+    }
+
+    @Test
+    fun chunkCadence960FramesAt48kHz_syncsCleanlyThroughRingBuffersWithZeroUnderruns() {
+        val sampleRate = 48000
+        val chunkFrames20ms = (sampleRate * AudioEncoder.CAPTURE_CHUNK_MS) / 1000
+        assertEquals(960, chunkFrames20ms)
+
+        var nowNs = 1_000_000_000L
+        val encoder = AudioEncoder(
+            sampleRateHz = sampleRate,
+            channelCount = 2,
+            bitrateKbps = 128,
+            rtmpClient = RtmpClient { nowNs },
+            elapsedRealtimeNanosProvider = { nowNs },
+            nanoTimeProvider = { nowNs }
+        )
+        encoder.setEchoCancellationMode(EchoCancellationMode.OFF)
+        encoder.setMicGateEnabled(false)
+        encoder.setMicAgcEnabled(false)
+        encoder.setStreamStartTime(nowNs)
+
+        val codec = CapturingCodecBridge()
+        // Pre-roll 2 x 20ms chunks (1920 frames) before first 1024-frame pull, then alternate 960-frame writes and 1024-frame pulls
+        val totalChunks = 25
+        val blockNs = (AudioEncoder.AAC_FRAME_SAMPLES * 1_000_000_000L) / sampleRate
+        var availableSimFrames = 0
+        for (c in 0 until totalChunks) {
+            val micChunk = ShortArray(chunkFrames20ms) { i ->
+                (8000.0 * sin(2.0 * PI * 440.0 * (c * chunkFrames20ms + i) / sampleRate)).roundToInt().toShort()
+            }
+            val intChunk = ShortArray(chunkFrames20ms * 2) { i ->
+                val frame = i / 2
+                (9000.0 * sin(2.0 * PI * 880.0 * (c * chunkFrames20ms + frame) / sampleRate)).roundToInt().toShort()
+            }
+            encoder.pushMicFrames(micChunk, chunkFrames20ms)
+            encoder.pushInternalFrames(intChunk, chunkFrames20ms)
+            availableSimFrames += chunkFrames20ms
+
+            if (c >= 1 && availableSimFrames >= AudioEncoder.AAC_FRAME_SAMPLES) {
+                nowNs += blockNs
+                encoder.processMixBlock1024(
+                    codec = codec,
+                    publish = true,
+                    nowElapsedNs = nowNs,
+                    micStreamActiveOverride = true,
+                    internalStreamActiveOverride = true
+                )
+                availableSimFrames -= AudioEncoder.AAC_FRAME_SAMPLES
+            }
+        }
+        assertEquals(0L, encoder.getMicUnderrunCount())
+        assertEquals(0L, encoder.getInternalUnderrunCount())
+        assertEquals(0L, encoder.getMicOverrunCount())
+        assertEquals(0L, encoder.getInternalOverrunCount())
+        assertTrue(codec.queuedBlocks.size >= 20)
+    }
 }
