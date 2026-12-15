@@ -179,6 +179,9 @@ class AudioEncoder(
     private val _micLevel = MutableStateFlow(0f)
     val micLevel: StateFlow<Float> = _micLevel.asStateFlow()
 
+    @Volatile
+    var onFastMicLevelSample: ((Float) -> Unit)? = null
+
     private val _internalLevel = MutableStateFlow(0f)
     val internalLevel: StateFlow<Float> = _internalLevel.asStateFlow()
 
@@ -1113,7 +1116,9 @@ class AudioEncoder(
             scratchMixedBytes[i * 2 + 1] = ((s shr 8) and 0xFF).toByte()
         }
 
-        _micLevel.value = (sqrt(micProcessedSq / AAC_FRAME_SAMPLES) / 32768.0).toFloat().coerceIn(0f, 1f)
+        val micRms = (sqrt(micProcessedSq / AAC_FRAME_SAMPLES) / 32768.0).toFloat().coerceIn(0f, 1f)
+        _micLevel.value = micRms
+        onFastMicLevelSample?.invoke(micRms)
         _internalLevel.value = if (totalMixedSamples > 0) {
             (sqrt(intProcessedSq / totalMixedSamples) / 32768.0).toFloat().coerceIn(0f, 1f)
         } else 0f
@@ -1333,6 +1338,8 @@ class AudioEncoder(
         }
         mediaCodec = null
         _micLevel.value = 0f
+        onFastMicLevelSample?.invoke(0f)
+        onFastMicLevelSample = null
         _internalLevel.value = 0f
         _finalMixLevel.value = 0f
         _internalUnexpectedSilence.value = false

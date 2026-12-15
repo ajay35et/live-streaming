@@ -194,7 +194,7 @@ fun StreamQualityScreen(
                     onClick = {},
                     enabled = !isLive,
                     label = {
-                        Text(if (isVertical) "SHORT VERTICAL (9:16) (BETA)" else "LANDSCAPE (16:9)")
+                        Text(if (isVertical) "SHORT VERTICAL (9:16)" else "LANDSCAPE (16:9)")
                     },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = colors.primary,

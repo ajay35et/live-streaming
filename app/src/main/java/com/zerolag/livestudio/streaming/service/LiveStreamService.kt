@@ -363,6 +363,7 @@ class LiveStreamService : Service() {
         createNotificationChannel()
         observeStreamState()
         registerAudioOutputRouteMonitor()
+        RemoteControlServer.ensureNetworkCallbackRegistered(applicationContext)
     }
 
     private var hasBeenActive = false

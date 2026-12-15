@@ -67,8 +67,10 @@ class StudioPreferences(private val context: Context) {
         val KEY_VERTICAL_SCREEN_LOOK_SATURATION = intPreferencesKey("vertical_screen_look_saturation")
         val KEY_VERTICAL_SCREEN_LOOK_BRIGHTNESS = intPreferencesKey("vertical_screen_look_brightness")
         val KEY_VERTICAL_SCREEN_LOOK_SHARPNESS = intPreferencesKey("vertical_screen_look_sharpness")
+        val KEY_PNGTUBER_PROFILES_JSON = stringPreferencesKey("pngtuber_profiles_json")
         const val VIDEO_BITRATE_MODE_CBR = "CBR"
         const val VIDEO_BITRATE_MODE_VBR = "VBR"
+        private const val PNGTUBER_PROFILES_PREF_KEY = "pngtuber_profiles_json"
         private const val SCALE_PREFS_NAME = "studio_scale_prefs"
         private const val SCALE_PREF_KEY = "screen_scale_mode"
         private const val VERTICAL_SCALE_PREF_KEY = "vertical_screen_scale_mode"
@@ -232,6 +234,10 @@ class StudioPreferences(private val context: Context) {
     val activeCanvasMode: Flow<CanvasMode> = context.studioDataStore.data.map { prefs ->
         val raw = prefs[KEY_ACTIVE_CANVAS_MODE] ?: getActiveCanvasModeSync().id
         CanvasMode.fromString(raw)
+    }
+
+    val pngTuberProfilesJson: Flow<String?> = context.studioDataStore.data.map { prefs ->
+        prefs[KEY_PNGTUBER_PROFILES_JSON] ?: getPngTuberProfilesJsonSync()
     }
 
     fun getScreenScaleModeSync(): ScreenScaleMode {
@@ -930,6 +936,32 @@ class StudioPreferences(private val context: Context) {
             .edit().putString("video_bitrate_mode", sanitized).commit()
         context.studioDataStore.edit { prefs ->
             prefs[KEY_VIDEO_BITRATE_MODE] = sanitized
+        }
+    }
+
+    fun getPngTuberProfilesJsonSync(): String? {
+        return context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .getString(PNGTUBER_PROFILES_PREF_KEY, null)
+    }
+
+    fun savePngTuberProfilesJsonSync(json: String?) {
+        val editor = context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE).edit()
+        if (json == null) {
+            editor.remove(PNGTUBER_PROFILES_PREF_KEY)
+        } else {
+            editor.putString(PNGTUBER_PROFILES_PREF_KEY, json)
+        }
+        editor.commit()
+    }
+
+    suspend fun setPngTuberProfilesJson(json: String?) {
+        savePngTuberProfilesJsonSync(json)
+        context.studioDataStore.edit { prefs ->
+            if (json == null) {
+                prefs.remove(KEY_PNGTUBER_PROFILES_JSON)
+            } else {
+                prefs[KEY_PNGTUBER_PROFILES_JSON] = json
+            }
         }
     }
 }

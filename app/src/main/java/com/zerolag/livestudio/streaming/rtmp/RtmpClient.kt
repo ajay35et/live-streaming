@@ -42,8 +42,13 @@ class RtmpClient(
         internal const val ESTABLISH_SESSION_TIMEOUT_MS = 15_000L
         internal const val RECONNECT_CONFIRM_TIMEOUT_MS = 8_000L
         internal const val RECONNECT_SUSTAINED_CONFIRM_MS = 3_000L
-        internal const val RECONNECT_MIN_CONFIRM_BYTES_FLOOR = 300L * 1024L
-        internal const val KEYFRAME_WAIT_TIMEOUT_MS = 4_000L
+        internal const val RECONNECT_MIN_CONFIRM_BYTES_FLOOR = 120L * 1024L
+        internal const val RECONNECT_SOCKET_RELEASE_GAP_MS = 1_500L
+        internal const val RECONNECT_SAFE_BITRATE_FLOOR_KBPS = 2500
+        internal const val RECONNECT_BITRATE_HOLD_AFTER_CONFIRM_MS = 5_000L
+        internal const val RECONNECT_BITRATE_RAMP_INTERVAL_MS = 3_000L
+        internal const val RECONNECT_BITRATE_RAMP_STEP_RATIO = 0.15f
+        internal const val KEYFRAME_WAIT_TIMEOUT_MS = 6_000L
         internal const val KEYFRAME_RETRY_INTERVAL_MS = 1_000L
         internal const val NO_SEND_PROGRESS_TIMEOUT_MS = 6_000L
         internal const val PIPELINE_RESTART_FAILURE_THRESHOLD = 3
@@ -162,6 +167,7 @@ class RtmpClient(
     internal var reconnectConfirmTimeoutMsForTest: Long = RECONNECT_CONFIRM_TIMEOUT_MS
     internal var reconnectSustainedConfirmMsForTest: Long = RECONNECT_SUSTAINED_CONFIRM_MS
     internal var reconnectMinConfirmBytesOverrideForTest: Long? = null
+    internal var reconnectSocketReleaseGapMsForTest: Long = RECONNECT_SOCKET_RELEASE_GAP_MS
     internal var videoRecoverIntervalMsForTest: Long = VIDEO_RECOVER_KEYFRAME_INTERVAL_MS
 
     enum class VideoDropReason {
@@ -270,6 +276,9 @@ class RtmpClient(
     @Volatile private var lastEnqueuedAudioWallMs = 0L
     @Volatile private var lastKeyframeSocketWriteElapsedMs = 0L
     @Volatile private var lastReconnectConfirmedAtMs = 0L
+    @Volatile private var lastSocketClosedElapsedMs = 0L
+    @Volatile private var isReconnectBitrateRecoveryActive = false
+    @Volatile private var lastReconnectRampStepAtMs = 0L
     @Volatile private var continuousVideoDropSinceMs = 0L
     @Volatile private var lastVideoRecoverTriggerMs = 0L
     @Volatile private var videoRecoverActive = false
@@ -297,6 +306,12 @@ class RtmpClient(
     fun getLastKeyframeSizeBytes(): Long = lastKeyframeSizeBytes
     fun getAvailablePacerTokensBytes(): Double = senderPacer.getAvailableTokensBytes()
     fun getCurrentBitrateSettingKbps(): Int = currentBitrateSettingKbps
+    fun isReconnectBitrateRecoveryActive(): Boolean = isReconnectBitrateRecoveryActive
+    internal fun computeReconnectSafeBitrateKbps(targetKbps: Int = targetBitrateKbps): Int {
+        val safeTarget = targetKbps.coerceAtLeast(300)
+        val fiftyPct = (safeTarget * 0.5f).roundToInt()
+        return minOf(safeTarget, maxOf(fiftyPct, RECONNECT_SAFE_BITRATE_FLOOR_KBPS))
+    }
     fun getSenderActivityState(): String = when {
         pacerWaitStartNs > 0L -> "sleeping in pacer"
         writeInProgressStartNs > 0L -> "writing"
@@ -304,8 +319,9 @@ class RtmpClient(
         else -> "idle"
     }
     internal fun computeReconnectMinConfirmBytes(targetVideoBitrateKbps: Int = targetBitrateKbps): Long {
-        val fiftyPercent3SecBytes = (targetVideoBitrateKbps.toLong().coerceAtLeast(0L) * 1000L * 3L) / 16L
-        return maxOf(fiftyPercent3SecBytes, RECONNECT_MIN_CONFIRM_BYTES_FLOOR)
+        val reconnectBitrateKbps = targetVideoBitrateKbps.toLong().coerceAtLeast(0L) / 2L
+        val reconnect3SecBytes = (reconnectBitrateKbps * 1000L * 3L) / 8L
+        return maxOf(reconnect3SecBytes, RECONNECT_MIN_CONFIRM_BYTES_FLOOR)
     }
     fun isWaitingForKeyframeAfterDrop(): Boolean = waitingForNextKeyframeAfterDrop
     fun getCurrentReconnectAttempt(): Int = if (isReconnectingLoopActive) currentReconnectAttempt else 0
@@ -337,7 +353,7 @@ class RtmpClient(
         writeInProgressStartNs = writeStartNs
     }
 
-    fun setPausedState(paused: Boolean) {
+    fun setPausedState(paused: Boolean, notifyBitrateRestore: Boolean = true) {
         val current = _streamState.value
         val nowNs = elapsedRealtimeNanosProvider()
         val nowMs = nowNs / 1_000_000L
@@ -361,12 +377,16 @@ class RtmpClient(
             }
             streamStartTimeNanos = rebaselinedStartNs
             currentBitrateSettingKbps = targetBitrateKbps
+            isReconnectBitrateRecoveryActive = false
+            lastReconnectRampStepAtMs = 0L
             zeroQueueConsecutiveSecs = 0
             lastAbrStepDownElapsedMs = 0L
             senderPacer.reset(rebaselinedStartNs, targetBitrateKbps + targetAudioBitrateKbps)
             watchedSocketBytes = actualSocketBytesSent
             watchedSocketProgressAtMs = nowMs
-            onBitrateAdjusted?.invoke(targetBitrateKbps)
+            if (notifyBitrateRestore) {
+                onBitrateAdjusted?.invoke(targetBitrateKbps)
+            }
         }
     }
 
@@ -593,8 +613,13 @@ class RtmpClient(
     fun setTargetBitrateKbps(videoBitrateKbps: Int, audioBitrateKbps: Int = 128) {
         targetBitrateKbps = videoBitrateKbps.coerceAtLeast(100)
         targetAudioBitrateKbps = audioBitrateKbps.coerceAtLeast(32)
-        currentBitrateSettingKbps = targetBitrateKbps
-        senderPacer.updateTargetBitrate(targetBitrateKbps + targetAudioBitrateKbps)
+        if (isReconnectBitrateRecoveryActive || awaitingReconnectConfirm) {
+            currentBitrateSettingKbps = minOf(targetBitrateKbps, computeReconnectSafeBitrateKbps(targetBitrateKbps))
+            senderPacer.updateTargetBitrate(currentBitrateSettingKbps + targetAudioBitrateKbps)
+        } else {
+            currentBitrateSettingKbps = targetBitrateKbps
+            senderPacer.updateTargetBitrate(targetBitrateKbps + targetAudioBitrateKbps)
+        }
     }
 
     internal fun configureSocket(sock: Socket) {
@@ -717,6 +742,10 @@ class RtmpClient(
         lastEnqueuedAudioWallMs = 0L
         lastKeyframeSocketWriteElapsedMs = 0L
         lastReconnectConfirmedAtMs = 0L
+        lastSocketClosedElapsedMs = 0L
+        isReconnectBitrateRecoveryActive = false
+        lastReconnectRampStepAtMs = 0L
+        currentBitrateSettingKbps = targetBitrateKbps
         continuousVideoDropSinceMs = 0L
         lastVideoRecoverTriggerMs = 0L
         videoRecoverActive = false
@@ -814,7 +843,12 @@ class RtmpClient(
         inChunkSize = 128
         outChunkStates.clear()
 
-        if (!isReconnect) {
+        if (isReconnect) {
+            applyReconnectSafeBitrateLocked()
+        } else {
+            isReconnectBitrateRecoveryActive = false
+            lastReconnectRampStepAtMs = 0L
+            currentBitrateSettingKbps = targetBitrateKbps
             senderPacer.reset(streamStartTimeNanos, targetBitrateKbps + targetAudioBitrateKbps)
         }
 
@@ -844,6 +878,11 @@ class RtmpClient(
                 }
             }
             return true to null
+        }
+
+        if (isReconnect && realSessionBlockOverrideForTest == null) {
+            ensureReconnectSocketClosedAndCooldown(isReconnect = true)
+            if (isManualStop) return false to "Stopped"
         }
 
         val timeoutMs = establishSessionTimeoutMsForTest.coerceAtLeast(50L)
@@ -1062,48 +1101,68 @@ class RtmpClient(
             }
         }
 
-        // Flush trimmed (<= 3s, keyframe-aligned) buffered disconnect packets rebased to 0ms
-        var bufferedSpanMs = 0L
-        var hasBufferedKeyframe = false
+        // Do NOT flood the new reconnect socket with stale buffered video packets;
+        // fresh AVC/AAC headers were just sent, wait for a clean fresh IDR keyframe.
         synchronized(queueLock) {
-            trimReconnectBufferLocked()
-            if (reconnectBuffer.isNotEmpty()) {
-                val minTs = reconnectBuffer.minOf { it.timestamp.toLong() }
-                var maxRebasedVideo = -1L
-                var maxRebasedAudio = -1L
-                for (pkt in reconnectBuffer) {
-                    val rebasedTs = (pkt.timestamp.toLong() - minTs).coerceAtLeast(0L)
-                    if (rebasedTs > bufferedSpanMs) bufferedSpanMs = rebasedTs
-                    val rebasedPkt = pkt.copy(timestamp = rebasedTs.toInt())
-                    if (rebasedPkt.isVideo && rebasedPkt.isKeyframe) {
-                        hasBufferedKeyframe = true
-                    }
-                    if (rebasedPkt.isVideo) {
-                        if (rebasedTs > maxRebasedVideo) maxRebasedVideo = rebasedTs
-                    } else {
-                        if (rebasedTs > maxRebasedAudio) maxRebasedAudio = rebasedTs
-                    }
-                    sendQueue.addLast(rebasedPkt)
-                }
-                reconnectBuffer.clear()
-                lastEnqueuedVideoPtsMs = maxRebasedVideo
-                lastEnqueuedAudioPtsMs = maxRebasedAudio
-            }
-            setWaitingForNextKeyframeLocked(!hasBufferedKeyframe)
-            hasSentFirstKeyframe = hasBufferedKeyframe
+            reconnectBuffer.clear()
+            lastEnqueuedVideoPtsMs = -1L
+            lastEnqueuedAudioPtsMs = -1L
+            setWaitingForNextKeyframeLocked(true)
+            hasSentFirstKeyframe = false
             queueLock.notifyAll()
         }
 
         val nowNanos = elapsedRealtimeNanosProvider()
-        val newStartTimeNanos = nowNanos - (bufferedSpanMs * 1_000_000L)
-        streamStartTimeNanos = newStartTimeNanos
-        senderPacer.reset(newStartTimeNanos, currentBitrateSettingKbps + targetAudioBitrateKbps)
-        onReconnectedClockReset?.invoke(newStartTimeNanos, bufferedSpanMs)
+        streamStartTimeNanos = nowNanos
+        senderPacer.reset(nowNanos, currentBitrateSettingKbps + targetAudioBitrateKbps)
+        onReconnectedClockReset?.invoke(nowNanos, 0L)
         onRequestKeyframe?.invoke()
 
         if (connectAttemptOverrideForTest == null) {
             startStatsLoop()
         }
+    }
+
+    internal fun applyReconnectSafeBitrateLocked() {
+        val safeBitrate = computeReconnectSafeBitrateKbps(targetBitrateKbps)
+        currentBitrateSettingKbps = safeBitrate
+        isReconnectBitrateRecoveryActive = true
+        lastReconnectRampStepAtMs = 0L
+        zeroQueueConsecutiveSecs = 0
+        senderPacer.updateTargetBitrate(safeBitrate + targetAudioBitrateKbps)
+        Log.i(TAG, "Reconnect attempt: stepping bitrate down to ${safeBitrate}Kbps (target=${targetBitrateKbps}Kbps) before keyframe")
+        onBitrateAdjusted?.invoke(safeBitrate)
+    }
+
+    internal suspend fun ensureReconnectSocketClosedAndCooldown(
+        isReconnect: Boolean,
+        minGapMs: Long = reconnectSocketReleaseGapMsForTest
+    ) {
+        if (!isReconnect) return
+        val lingering = socket
+        if (lingering != null) {
+            closeSocketCleanly(lingering)
+            socket = null
+        }
+        inputStream = null
+        outputStream = null
+        val requiredGapMs = minGapMs.coerceAtLeast(0L)
+        if (requiredGapMs > 0L && lastSocketClosedElapsedMs > 0L) {
+            val nowMs = elapsedRealtimeNanosProvider() / 1_000_000L
+            val elapsedMs = (nowMs - lastSocketClosedElapsedMs).coerceAtLeast(0L)
+            val remainingMs = requiredGapMs - elapsedMs
+            if (remainingMs > 0L) {
+                Log.i(TAG, "Waiting ${remainingMs}ms cooldown after dead socket close before opening reconnect socket")
+                delay(remainingMs)
+            }
+        }
+    }
+
+    private fun closeSocketCleanly(targetSocket: Socket?) {
+        if (targetSocket == null) return
+        runCatching { targetSocket.setSoLinger(true, 0) }
+        runCatching { targetSocket.close() }
+        lastSocketClosedElapsedMs = elapsedRealtimeNanosProvider() / 1_000_000L
     }
 
     internal fun onConnectionLost(reason: String) {
@@ -1187,6 +1246,8 @@ class RtmpClient(
         senderPacer.reset(resetStartNs, targetBitrateKbps + targetAudioBitrateKbps)
 
         currentBitrateSettingKbps = targetBitrateKbps
+        isReconnectBitrateRecoveryActive = false
+        lastReconnectRampStepAtMs = 0L
         zeroQueueConsecutiveSecs = 0
         lastAbrStepDownElapsedMs = 0L
         onBitrateAdjusted?.invoke(targetBitrateKbps)
@@ -1226,6 +1287,8 @@ class RtmpClient(
 
         isReconnectingLoopActive = true
         awaitingReconnectConfirm = false
+        lastReconnectConfirmedAtMs = 0L
+        lastReconnectRampStepAtMs = 0L
         isConnected = false
         isPublishing = false
         if (immediate) {
@@ -1351,7 +1414,6 @@ class RtmpClient(
                         isReconnectingLoopActive = false // allow incoming sendVideoData/sendAudioData to enqueue onto new socket
                         val confirmStartMs = elapsedRealtimeNanosProvider() / 1_000_000L
                         var lastReqMs = confirmStartMs
-                        onRequestKeyframe?.invoke()
                         val gateTimeoutMs = reconnectConfirmTimeoutMsForTest.coerceAtLeast(100L)
                         val sustainedMs = reconnectSustainedConfirmMsForTest.coerceAtLeast(0L)
                         val minConfirmBytes = reconnectMinConfirmBytesOverrideForTest ?: computeReconnectMinConfirmBytes()
@@ -1764,9 +1826,14 @@ class RtmpClient(
         lastMetaVideoBitrateKbps = videoBitrateKbps
         lastMetaSampleRateHz = sampleRateHz
         targetBitrateKbps = videoBitrateKbps
-        currentBitrateSettingKbps = videoBitrateKbps
         zeroQueueConsecutiveSecs = 0
-        senderPacer.updateTargetBitrate(videoBitrateKbps + targetAudioBitrateKbps)
+        if (isReconnectBitrateRecoveryActive || awaitingReconnectConfirm) {
+            currentBitrateSettingKbps = minOf(videoBitrateKbps, computeReconnectSafeBitrateKbps(videoBitrateKbps))
+            senderPacer.updateTargetBitrate(currentBitrateSettingKbps + targetAudioBitrateKbps)
+        } else {
+            currentBitrateSettingKbps = videoBitrateKbps
+            senderPacer.updateTargetBitrate(videoBitrateKbps + targetAudioBitrateKbps)
+        }
 
         if (!isPublishing) return
         try {
@@ -2340,7 +2407,7 @@ class RtmpClient(
 
     fun sendVideoData(videoPacket: ByteArray, timestampMs: Long, isKeyframe: Boolean) {
         if (isManualStop) return
-        if (isReconnectingLoopActive || _streamState.value == StreamState.RECONNECTING) {
+        if (!awaitingReconnectConfirm && (isReconnectingLoopActive || _streamState.value == StreamState.RECONNECTING)) {
             val flvPacket = flvMuxer.createAvcNaluPacket(videoPacket, isKeyframe)
             if (isKeyframe) {
                 lastKeyframeSizeBytes = flvPacket.size.toLong()
@@ -2423,7 +2490,7 @@ class RtmpClient(
 
     fun sendAudioData(audioData: ByteArray, timestampMs: Long) {
         if (isManualStop) return
-        if (isReconnectingLoopActive || _streamState.value == StreamState.RECONNECTING) {
+        if (!awaitingReconnectConfirm && (isReconnectingLoopActive || _streamState.value == StreamState.RECONNECTING)) {
             val flvPacket = flvMuxer.createAacAudioPacket(audioData)
             bufferPacketDuringReconnect(
                 OutgoingPacket(
@@ -2555,6 +2622,46 @@ class RtmpClient(
     ): Int {
         if (_streamState.value == StreamState.PAUSED || isPausedProvider()) {
             zeroQueueConsecutiveSecs = 0
+            return currentBitrateSettingKbps
+        }
+        if (awaitingReconnectConfirm || (isReconnectBitrateRecoveryActive && lastReconnectConfirmedAtMs <= 0L)) {
+            zeroQueueConsecutiveSecs = 0
+            return currentBitrateSettingKbps
+        }
+        if (isReconnectBitrateRecoveryActive && lastReconnectConfirmedAtMs > 0L) {
+            val sinceConfirmMs = (nowMs - lastReconnectConfirmedAtMs).coerceAtLeast(0L)
+            if (sinceConfirmMs < RECONNECT_BITRATE_HOLD_AFTER_CONFIRM_MS) {
+                zeroQueueConsecutiveSecs = 0
+                if (queueSpanMs > MAX_QUEUE_SPAN_MS || qSize > 15) {
+                    triggerCongestionAbrLocked(nowMs)
+                }
+                return currentBitrateSettingKbps
+            }
+            if (queueSpanMs > MAX_QUEUE_SPAN_MS || qSize >= 15) {
+                lastReconnectRampStepAtMs = nowMs
+                zeroQueueConsecutiveSecs = 0
+                if (queueSpanMs > MAX_QUEUE_SPAN_MS || qSize > 15) {
+                    triggerCongestionAbrLocked(nowMs)
+                }
+                return currentBitrateSettingKbps
+            }
+            if (currentBitrateSettingKbps < targetBitrateKbps) {
+                val readyForStep = lastReconnectRampStepAtMs <= 0L ||
+                    (nowMs - lastReconnectRampStepAtMs) >= RECONNECT_BITRATE_RAMP_INTERVAL_MS
+                if (readyForStep) {
+                    lastReconnectRampStepAtMs = nowMs
+                    val stepped = (currentBitrateSettingKbps * (1f + RECONNECT_BITRATE_RAMP_STEP_RATIO)).roundToInt()
+                        .coerceAtLeast(currentBitrateSettingKbps + 1)
+                        .coerceAtMost(targetBitrateKbps)
+                    currentBitrateSettingKbps = stepped
+                    senderPacer.updateTargetBitrate(currentBitrateSettingKbps + targetAudioBitrateKbps)
+                    Log.i(TAG, "Post-reconnect ABR ramp +15% to ${currentBitrateSettingKbps}Kbps (target=${targetBitrateKbps}Kbps, qSize=$qSize)")
+                    onBitrateAdjusted?.invoke(currentBitrateSettingKbps)
+                }
+            }
+            if (currentBitrateSettingKbps >= targetBitrateKbps) {
+                isReconnectBitrateRecoveryActive = false
+            }
             return currentBitrateSettingKbps
         }
         if (queueSpanMs > MAX_QUEUE_SPAN_MS || qSize > 15) {
@@ -2707,6 +2814,17 @@ class RtmpClient(
     ) {
         totalEnqueuedBytes += payload.size.toLong()
         if (!isSenderRunning) {
+            if (!isHeader && isVideo && waitingForNextKeyframeAfterDrop) {
+                if (isKeyframe) {
+                    synchronized(queueLock) {
+                        setWaitingForNextKeyframeLocked(false)
+                    }
+                    Log.i(TAG, "Keyframe received after congestion drop. Resuming direct video packet transmission.")
+                } else {
+                    recordFrameDrop(VideoDropReason.WAITING_KEYFRAME)
+                    return
+                }
+            }
             sendRtmpChunkInternal(csid, messageTypeId, streamId, payload, timestamp)
             if (isVideo) {
                 continuousVideoDropSinceMs = 0L
@@ -2911,25 +3029,30 @@ class RtmpClient(
     ): WatchdogAction {
         if (!isPublishing || isReconnectingLoopActive) return WatchdogAction.NONE
 
-        // 1) Keyframe wait timeout: request keyframe every 1s while waiting; force reconnect at 4s
+        // 1) Keyframe wait timeout: request keyframe every 1s while waiting; force reconnect at 6s.
+        //    Suppressed while awaitingReconnectConfirm == true (reconnect confirm loop manages retries & timeout).
         if (waitingForNextKeyframeAfterDrop) {
-            if (waitingForKeyframeSinceMs <= 0L) {
+            if (awaitingReconnectConfirm) {
                 waitingForKeyframeSinceMs = nowMs
-            }
-            if (nowMs - lastKeyframeRetryReqMs >= KEYFRAME_RETRY_INTERVAL_MS) {
-                lastKeyframeRetryReqMs = nowMs
-                onRequestKeyframe?.invoke()
-            }
-            if (nowMs - waitingForKeyframeSinceMs >= KEYFRAME_WAIT_TIMEOUT_MS) {
-                Log.w(TAG, "Waiting for keyframe timed out after ${nowMs - waitingForKeyframeSinceMs}ms -> triggering reconnect")
-                StreamDiagnosticLogger.logEvent(
-                    "WATCHDOG_TRIGGER",
-                    "Keyframe timeout waitedMs=${nowMs - waitingForKeyframeSinceMs}"
-                )
-                setWaitingForNextKeyframeLocked(false, nowMs)
-                runCatching { socket?.close() }
-                onConnectionLost("Keyframe timeout")
-                return WatchdogAction.RECONNECT_KEYFRAME_TIMEOUT
+            } else {
+                if (waitingForKeyframeSinceMs <= 0L) {
+                    waitingForKeyframeSinceMs = nowMs
+                }
+                if (nowMs - lastKeyframeRetryReqMs >= KEYFRAME_RETRY_INTERVAL_MS) {
+                    lastKeyframeRetryReqMs = nowMs
+                    onRequestKeyframe?.invoke()
+                }
+                if (nowMs - waitingForKeyframeSinceMs >= KEYFRAME_WAIT_TIMEOUT_MS) {
+                    Log.w(TAG, "Waiting for keyframe timed out after ${nowMs - waitingForKeyframeSinceMs}ms -> triggering reconnect")
+                    StreamDiagnosticLogger.logEvent(
+                        "WATCHDOG_TRIGGER",
+                        "Keyframe timeout waitedMs=${nowMs - waitingForKeyframeSinceMs}"
+                    )
+                    setWaitingForNextKeyframeLocked(false, nowMs)
+                    closeSocketCleanly(socket)
+                    onConnectionLost("Keyframe timeout")
+                    return WatchdogAction.RECONNECT_KEYFRAME_TIMEOUT
+                }
             }
         }
 
@@ -2945,7 +3068,7 @@ class RtmpClient(
             if (_streamState.value == StreamState.STALLED && !isManualStop && !isReconnectingLoopActive && !awaitingReconnectConfirm) {
                 _streamState.value = if (isPausedProvider()) StreamState.PAUSED else StreamState.LIVE
             }
-        } else if ((nowMs - watchedSocketProgressAtMs) >= NO_SEND_PROGRESS_TIMEOUT_MS) {
+        } else if (!awaitingReconnectConfirm && (nowMs - watchedSocketProgressAtMs) >= NO_SEND_PROGRESS_TIMEOUT_MS) {
             val stalledMs = nowMs - watchedSocketProgressAtMs
             if (_streamState.value == StreamState.LIVE || _streamState.value == StreamState.PAUSED) {
                 _streamState.value = StreamState.STALLED
@@ -2959,7 +3082,7 @@ class RtmpClient(
                     "$reason stalledMs=$stalledMs queue=$qSize bytes=$curSocketBytes"
                 )
                 watchedSocketProgressAtMs = nowMs
-                runCatching { socket?.close() }
+                closeSocketCleanly(socket)
                 onConnectionLost(reason)
                 return WatchdogAction.RECONNECT_NO_SEND_PROGRESS
             }
@@ -3053,7 +3176,7 @@ class RtmpClient(
                     if (writeElapsedMs >= WRITE_TIMEOUT_MS) {
                         Log.w(TAG, "RTMP socket write timeout (${writeElapsedMs}ms >= ${WRITE_TIMEOUT_MS}ms); closing socket to trigger reconnect.")
                         StreamDiagnosticLogger.logEvent("WATCHDOG_TRIGGER", "Write timeout elapsedMs=$writeElapsedMs")
-                        runCatching { socket?.close() }
+                        closeSocketCleanly(socket)
                         onConnectionLost("Write timeout")
                         break
                     }
@@ -3112,6 +3235,8 @@ class RtmpClient(
         hasEverPublished = false
         isReconnectingLoopActive = false
         awaitingReconnectConfirm = false
+        isReconnectBitrateRecoveryActive = false
+        lastReconnectRampStepAtMs = 0L
         currentReconnectAttempt = 0
         consecutiveReconnectFailures = 0
         consecutivePipelineFailures = 0
@@ -3187,9 +3312,9 @@ class RtmpClient(
         statsJob?.cancel()
         statsJob = null
         try {
-            inputStream?.close()
-            outputStream?.close()
-            socket?.close()
+            runCatching { inputStream?.close() }
+            runCatching { outputStream?.close() }
+            closeSocketCleanly(socket)
         } catch (e: Exception) {
             Log.w(TAG, "Error closing RTMP socket: ${e.message}")
         }

@@ -443,6 +443,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         SourceType.TEXT -> listOf(0.08f, 0.72f, 0.84f, 0.09f)
                         SourceType.INTRO, SourceType.OUTRO, SourceType.BACKGROUND -> listOf(0f, 0f, 1.0f, 1.0f)
                         SourceType.BROWSER -> listOf(0.08f, 0.14f, 0.84f, 0.22f)
+                        SourceType.PNGTUBER -> listOf(0.58f, 0.62f, 0.36f, 0.24f)
                     }
                 } else {
                     when (sourceType) {
@@ -454,6 +455,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         SourceType.TEXT -> listOf(0.1f, 0.05f, 0.8f, 0.12f)
                         SourceType.INTRO, SourceType.OUTRO, SourceType.BACKGROUND -> listOf(0f, 0f, 1.0f, 1.0f)
                         SourceType.BROWSER -> listOf(0.1f, 0.1f, 0.8f, 0.4f)
+                        SourceType.PNGTUBER -> listOf(0.68f, 0.50f, 0.26f, 0.44f)
                     }
                 }
 
@@ -564,7 +566,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateSourceConfig(sourceId: Long, configJson: String) {
         val current = _currentSources.value.find { it.id == sourceId } ?: return
-        val updated = current.copy(configJson = configJson)
+        val updatedName = if (current.sourceType == SourceType.PNGTUBER) {
+            PngTuberLayerConfig.fromJson(configJson).profileName
+        } else {
+            current.sourceName
+        }
+        val updated = current.copy(sourceName = updatedName, configJson = configJson)
         applyOptimisticSourcesUpdate(_currentSources.value.map { if (it.id == sourceId) updated else it })
         viewModelScope.launch {
             repository.saveSource(updated)
@@ -716,6 +723,47 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         applyOptimisticSourcesUpdate(_currentSources.value.map { if (it.id == updated.id) updated else it })
         viewModelScope.launch {
             repository.saveSource(updated)
+        }
+    }
+
+    fun updatePngTuberProfileNameInAllScenes(profileId: String, newName: String) {
+        val trimmed = newName.trim().ifEmpty { return }
+        viewModelScope.launch {
+            val allSources = repository.getAllSourcesSync()
+            val updatedRows = allSources.mapNotNull { src ->
+                if (src.sourceType != SourceType.PNGTUBER) return@mapNotNull null
+                val cfg = PngTuberLayerConfig.fromJson(src.configJson)
+                if (cfg.profileId != profileId) return@mapNotNull null
+                val nextCfg = cfg.copy(profileName = trimmed).toJsonString()
+                src.copy(sourceName = trimmed, configJson = nextCfg)
+            }
+            if (updatedRows.isNotEmpty()) {
+                repository.saveSources(updatedRows)
+                val updatedMap = updatedRows.associateBy { it.id }
+                val nextCurrent = _currentSources.value.map { updatedMap[it.id] ?: it }
+                applyOptimisticSourcesUpdate(nextCurrent)
+            }
+        }
+    }
+
+    fun removeDeletedPngTuberProfileFromAllScenes(profileId: String) {
+        viewModelScope.launch {
+            val allSources = repository.getAllSourcesSync()
+            val matching = allSources.filter { src ->
+                src.sourceType == SourceType.PNGTUBER &&
+                    PngTuberLayerConfig.fromJson(src.configJson).profileId == profileId
+            }
+            if (matching.isEmpty()) return@launch
+            val matchingIds = matching.map { it.id }.toSet()
+            if (_selectedSourceId.value in matchingIds) {
+                _selectedSourceId.value = null
+            }
+            matching.forEach { src ->
+                sizeAnchorMap.remove(src.id)
+                repository.deleteSource(src)
+            }
+            val nextCurrent = _currentSources.value.filterNot { it.id in matchingIds }
+            applyOptimisticSourcesUpdate(nextCurrent)
         }
     }
 }

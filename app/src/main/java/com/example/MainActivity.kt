@@ -57,6 +57,8 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         RtmpStreamEngine.getInstance(this).onAppForegroundChanged(true)
+        com.zerolag.livestudio.streaming.service.RemoteControlServer.ensureNetworkCallbackRegistered(this)
+        com.zerolag.livestudio.streaming.service.RemoteControlServer.onAppStarted(this)
         com.zerolag.livestudio.streaming.service.RemoteControlServer.onAppForegroundChanged(this, true)
     }
 
@@ -75,7 +77,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if (isFinishing) {
-            com.zerolag.livestudio.streaming.service.RemoteControlServer.onAppForegroundChanged(this, false)
+            com.zerolag.livestudio.streaming.service.RemoteControlServer.onAppDestroyed(this, isFinishing = true)
         }
         super.onDestroy()
     }
@@ -90,6 +92,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleIntentExtras(intent)
+        com.zerolag.livestudio.streaming.service.RemoteControlServer.ensureNetworkCallbackRegistered(this)
+        com.zerolag.livestudio.streaming.service.RemoteControlServer.onAppStarted(this)
         setContent {
             val studioPrefs = remember(this) { StudioPreferences(applicationContext) }
             val engine = remember(this) { RtmpStreamEngine.getInstance(applicationContext) }

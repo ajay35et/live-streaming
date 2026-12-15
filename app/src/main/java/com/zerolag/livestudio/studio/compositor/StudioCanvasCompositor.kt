@@ -9,13 +9,20 @@ import android.util.Log
 import android.view.Display
 import androidx.compose.runtime.Immutable
 import com.zerolag.livestudio.data.models.CameraShape
+import com.zerolag.livestudio.data.models.PngTuberLayerConfig
+import com.zerolag.livestudio.data.models.PngTuberMovementStyle
+import com.zerolag.livestudio.data.models.PngTuberProfile
 import com.zerolag.livestudio.data.models.ScreenLookSettings
 import com.zerolag.livestudio.data.models.ScreenScaleMode
 import com.zerolag.livestudio.data.models.SourceEntity
 import com.zerolag.livestudio.data.models.SourceType
+import com.zerolag.livestudio.data.repository.PngTuberRepository
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.*
 
 class StudioCanvasCompositor(private val context: Context) {
@@ -181,7 +188,38 @@ class StudioCanvasCompositor(private val context: Context) {
     private val imageCacheOrder = ArrayDeque<String>(MAX_IMAGE_CACHE_SIZE + 1)
     private val imageCacheOrderLock = Any()
     private val loadingImages = ConcurrentHashMap.newKeySet<String>()
+    private val absentBuiltInDrawableUris = ConcurrentHashMap.newKeySet<String>()
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val pngTuberRepository by lazy { PngTuberRepository.getInstance(context) }
+
+    internal data class PngTuberAnimState(
+        var smoothedMic: Float = 0f,
+        var talkHoldUntilMs: Long = 0L,
+        var talkStartMs: Long = 0L,
+        var wasTalking: Boolean = false
+    )
+
+    internal data class PngTuberEvaluatedState(
+        val isTalking: Boolean,
+        val isBlinking: Boolean,
+        val offsetXFactor: Float,
+        val offsetYFactor: Float,
+        val rotationDeg: Float
+    )
+
+    @Volatile
+    private var liveMicLevel: Float = 0f
+
+    @Volatile
+    internal var pngTuberTimeMsProvider: () -> Long = { android.os.SystemClock.uptimeMillis() }
+
+    private val pngTuberAnimStates = ConcurrentHashMap<Long, PngTuberAnimState>()
+    private val pngTuberLayerConfigLock = Any()
+    private val pngTuberLayerConfigCache = object : LinkedHashMap<String, PngTuberLayerConfig>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PngTuberLayerConfig>?): Boolean {
+            return size > 128
+        }
+    }
 
     private val configCacheLock = Any()
     private val parsedConfigCache = object : LinkedHashMap<String, ParsedSourceConfig>(64, 0.75f, true) {
@@ -242,20 +280,64 @@ class StudioCanvasCompositor(private val context: Context) {
 
     internal fun getConfigCacheSizeForTest(): Int = synchronized(configCacheLock) { parsedConfigCache.size }
 
+    private fun storeDecodedImageInCache(pathOrUri: String, bitmap: Bitmap) {
+        imageFailedUris.remove(pathOrUri)
+        absentBuiltInDrawableUris.remove(pathOrUri)
+        var evicted: Bitmap? = null
+        synchronized(imageCacheOrderLock) {
+            imageCache[pathOrUri] = bitmap
+            imageCacheOrder.remove(pathOrUri)
+            imageCacheOrder.addLast(pathOrUri)
+            while (imageCacheOrder.size > MAX_IMAGE_CACHE_SIZE) {
+                val oldestKey = imageCacheOrder.removeFirst()
+                if (oldestKey != pathOrUri) {
+                    evicted = imageCache.remove(oldestKey)
+                }
+            }
+        }
+        evicted?.let { bmp ->
+            synchronized(frameLock) {
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+        }
+        _previewFrameVersion.value = _previewFrameVersion.value + 1L
+    }
+
     fun preloadImage(pathOrUri: String) {
         if (pathOrUri.isEmpty() || imageCache.containsKey(pathOrUri)) return
+        if (absentBuiltInDrawableUris.contains(pathOrUri)) return
         if (!loadingImages.add(pathOrUri)) return
         scope.launch {
             try {
+                val parsedUri = android.net.Uri.parse(pathOrUri)
+                if (parsedUri.scheme == "android.resource") {
+                    val pkg = parsedUri.authority?.takeIf { it.isNotBlank() } ?: context.packageName
+                    val segments = parsedUri.pathSegments
+                    val resType = if (segments.size >= 2) segments[0] else "drawable"
+                    val resName = segments.lastOrNull().orEmpty()
+                    val resId = if (resName.isNotEmpty()) {
+                        context.resources.getIdentifier(resName, resType, pkg)
+                    } else 0
+                    if (resId != 0) {
+                        val bmp = BitmapFactory.decodeResource(context.resources, resId)
+                        if (bmp != null) {
+                            storeDecodedImageInCache(pathOrUri, bmp)
+                            return@launch
+                        }
+                    }
+                    // Built-in default resource not bundled as bitmap: vector gamer avatar handles rendering
+                    absentBuiltInDrawableUris.add(pathOrUri)
+                    return@launch
+                }
+
                 val file = java.io.File(pathOrUri)
                 val bytes = if (file.exists() && file.canRead() && file.length() > 0L) {
                     file.readBytes()
                 } else {
-                    val uri = android.net.Uri.parse(pathOrUri)
-                    if (uri.scheme.isNullOrEmpty() || uri.scheme == "file") {
+                    if (parsedUri.scheme.isNullOrEmpty() || parsedUri.scheme == "file") {
                         null
                     } else {
-                        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        context.contentResolver.openInputStream(parsedUri)?.use { it.readBytes() }
                     }
                 }
                 if (bytes == null || bytes.isEmpty()) {
@@ -300,24 +382,7 @@ class StudioCanvasCompositor(private val context: Context) {
                     rawBitmap
                 }
                 if (bitmap != null) {
-                    imageFailedUris.remove(pathOrUri)
-                    var evicted: Bitmap? = null
-                    synchronized(imageCacheOrderLock) {
-                        imageCache[pathOrUri] = bitmap
-                        imageCacheOrder.remove(pathOrUri)
-                        imageCacheOrder.addLast(pathOrUri)
-                        while (imageCacheOrder.size > MAX_IMAGE_CACHE_SIZE) {
-                            val oldestKey = imageCacheOrder.removeFirst()
-                            if (oldestKey != pathOrUri) {
-                                evicted = imageCache.remove(oldestKey)
-                            }
-                        }
-                    }
-                    evicted?.let { bmp ->
-                        synchronized(frameLock) {
-                            if (!bmp.isRecycled) bmp.recycle()
-                        }
-                    }
+                    storeDecodedImageInCache(pathOrUri, bitmap)
                 } else {
                     imageFailedUris.add(pathOrUri)
                 }
@@ -541,6 +606,136 @@ class StudioCanvasCompositor(private val context: Context) {
         textAlign = Paint.Align.LEFT
     }
     private var lastPauseHeartbeatMs: Long = 0L
+    private val pngTuberInsetRect = Rect()
+    private val pngTuberOvalRectF = RectF()
+    private val pngTuberRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#8B5CF6")
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val pngTuberHeadsetBandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#1E1B4B")
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val pngTuberAccentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#22D3EE")
+        style = Paint.Style.FILL
+    }
+    private val pngTuberShirtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#312E81")
+        style = Paint.Style.FILL
+    }
+    private val pngTuberFacePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#FDE68A")
+        style = Paint.Style.FILL
+    }
+    private val pngTuberHairPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#4C1D95")
+        style = Paint.Style.FILL
+    }
+    private val pngTuberEyePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#0F172A")
+        style = Paint.Style.FILL_AND_STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val pngTuberMouthPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#BE123C")
+        style = Paint.Style.FILL_AND_STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val pngTuberGlossPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.FILL
+    }
+
+    fun updateLiveMicLevel(level: Float) {
+        liveMicLevel = if (level.isNaN()) 0f else level.coerceIn(0f, 1f)
+    }
+
+    fun getLiveMicLevel(): Float = liveMicLevel
+
+    fun notifyPreviewFrameTick() {
+        _previewFrameVersion.value = _previewFrameVersion.value + 1L
+    }
+
+    fun preloadPngTuberProfile(profile: PngTuberProfile) {
+        profile.allNonBlankUris().forEach { uri ->
+            preloadImage(uri)
+        }
+    }
+
+    private fun getParsedPngTuberConfig(configJson: String): PngTuberLayerConfig {
+        synchronized(pngTuberLayerConfigLock) {
+            pngTuberLayerConfigCache[configJson]?.let { return it }
+        }
+        val parsed = PngTuberLayerConfig.fromJson(configJson)
+        synchronized(pngTuberLayerConfigLock) {
+            pngTuberLayerConfigCache[configJson] = parsed
+        }
+        return parsed
+    }
+
+    internal fun evaluatePngTuberStateForFrame(
+        sourceId: Long,
+        config: PngTuberLayerConfig,
+        nowMs: Long = pngTuberTimeMsProvider(),
+        rawMicLevel: Float = liveMicLevel
+    ): PngTuberEvaluatedState {
+        val anim = pngTuberAnimStates.getOrPut(sourceId) { PngTuberAnimState() }
+        val safeMic = if (rawMicLevel.isNaN()) 0f else rawMicLevel.coerceIn(0f, 1f)
+        if (safeMic >= config.voiceThreshold) {
+            anim.smoothedMic = maxOf(safeMic, anim.smoothedMic * 0.55f + safeMic * 0.45f)
+            anim.talkHoldUntilMs = nowMs + 140L
+        } else {
+            anim.smoothedMic *= 0.72f
+        }
+        val isTalking = safeMic >= config.voiceThreshold ||
+            anim.smoothedMic >= config.voiceThreshold ||
+            nowMs < anim.talkHoldUntilMs
+        if (isTalking && !anim.wasTalking) {
+            anim.talkStartMs = nowMs
+        }
+        anim.wasTalking = isTalking
+
+        val cycleMs = (config.blinkIntervalSec * 1000f).roundToInt().toLong().coerceAtLeast(1500L)
+        val rawPhase = (nowMs + (sourceId * 713L)) % cycleMs
+        val phaseMs = if (rawPhase < 0L) rawPhase + cycleMs else rawPhase
+        val isBlinking = phaseMs < 150L
+
+        var offsetXFactor = 0f
+        var offsetYFactor = 0f
+        var rotationDeg = 0f
+        if (isTalking && config.movementStyle != PngTuberMovementStyle.NONE) {
+            val t = ((nowMs - anim.talkStartMs).coerceAtLeast(0L)) / 1000.0
+            val intensity = config.movementIntensity
+            when (config.movementStyle) {
+                PngTuberMovementStyle.UP_DOWN -> {
+                    val bounce = abs(sin(t * PI * 4.5)).toFloat()
+                    offsetYFactor = -0.075f * intensity * bounce
+                }
+                PngTuberMovementStyle.LEFT_RIGHT -> {
+                    val sway = sin(t * PI * 3.5).toFloat()
+                    offsetXFactor = 0.065f * intensity * sway
+                }
+                PngTuberMovementStyle.BOUNCE_SWAY -> {
+                    val bounce = abs(sin(t * PI * 4.5)).toFloat()
+                    val sway = sin(t * PI * 3.5).toFloat()
+                    offsetYFactor = -0.065f * intensity * bounce
+                    offsetXFactor = 0.045f * intensity * sway
+                    rotationDeg = 5.5f * intensity * sway
+                }
+                PngTuberMovementStyle.NONE -> Unit
+            }
+        }
+        return PngTuberEvaluatedState(
+            isTalking = isTalking,
+            isBlinking = isBlinking,
+            offsetXFactor = offsetXFactor,
+            offsetYFactor = offsetYFactor,
+            rotationDeg = rotationDeg
+        )
+    }
 
     fun setHoldScreenFrame(hold: Boolean) {
         holdScreenFrame = hold
@@ -1481,6 +1676,10 @@ class StudioCanvasCompositor(private val context: Context) {
                             SourceType.BROWSER -> {
                                 drawBrowserOverlay(canvas, rect, source.id, parsedCfg, mediaDrawPaint)
                             }
+
+                            SourceType.PNGTUBER -> {
+                                drawPngTuberOverlay(canvas, rect, source.id, source.configJson, mediaDrawPaint)
+                            }
                         }
 
                         canvas.restore()
@@ -1710,6 +1909,164 @@ class StudioCanvasCompositor(private val context: Context) {
             browserTextPaint.textSize = (11f * cachedScaledDensity).coerceIn(14f, 20f)
             val textY = cy - ((browserTextPaint.descent() + browserTextPaint.ascent()) / 2f)
             canvas.drawText(label, cx, textY, browserTextPaint)
+        }
+    }
+
+    private fun drawPngTuberOverlay(
+        canvas: Canvas,
+        rect: Rect,
+        sourceId: Long,
+        configJson: String,
+        paint: Paint
+    ) {
+        if (rect.width() <= 0 || rect.height() <= 0) return
+        val cfg = getParsedPngTuberConfig(configJson)
+        val profile = pngTuberRepository.getProfileByIdFast(cfg.profileId)
+        val state = evaluatePngTuberStateForFrame(
+            sourceId = sourceId,
+            config = cfg,
+            nowMs = pngTuberTimeMsProvider(),
+            rawMicLevel = liveMicLevel
+        )
+
+        val padX = (rect.width() * 0.06f).roundToInt()
+        val padTop = (rect.height() * 0.09f).roundToInt()
+        val padBottom = (rect.height() * 0.03f).roundToInt()
+        pngTuberInsetRect.set(
+            rect.left + padX,
+            rect.top + padTop,
+            (rect.right - padX).coerceAtLeast(rect.left + padX + 1),
+            (rect.bottom - padBottom).coerceAtLeast(rect.top + padTop + 1)
+        )
+
+        val dx = state.offsetXFactor * rect.width()
+        val dy = state.offsetYFactor * rect.height()
+        val slotUri = profile.resolveSlotUri(isTalking = state.isTalking, isBlinking = state.isBlinking)
+
+        canvas.save()
+        canvas.translate(dx, dy)
+        if (state.rotationDeg != 0f) {
+            canvas.rotate(state.rotationDeg, pngTuberInsetRect.exactCenterX(), pngTuberInsetRect.bottom.toFloat())
+        }
+        if (cfg.mirrorHorizontal) {
+            canvas.scale(-1f, 1f, pngTuberInsetRect.exactCenterX(), pngTuberInsetRect.exactCenterY())
+        }
+
+        val cachedBmp = if (slotUri.isNotEmpty()) imageCache[slotUri]?.takeIf { !it.isRecycled } else null
+        if (cachedBmp != null) {
+            calculateAspectDrawRectInto(
+                bmpWidth = cachedBmp.width,
+                bmpHeight = cachedBmp.height,
+                targetRect = pngTuberInsetRect,
+                isCropMode = false,
+                outRect = reusableDrawRect
+            )
+            canvas.drawBitmap(cachedBmp, null, reusableDrawRect, paint)
+        } else {
+            if (slotUri.isNotEmpty() && !absentBuiltInDrawableUris.contains(slotUri)) {
+                preloadImage(slotUri)
+            }
+            drawVectorPngTuberAvatar(
+                canvas = canvas,
+                bounds = pngTuberInsetRect,
+                isTalking = state.isTalking,
+                isBlinking = state.isBlinking,
+                alpha = paint.alpha
+            )
+        }
+        canvas.restore()
+    }
+
+    private fun drawVectorPngTuberAvatar(
+        canvas: Canvas,
+        bounds: Rect,
+        isTalking: Boolean,
+        isBlinking: Boolean,
+        alpha: Int
+    ) {
+        val size = minOf(bounds.width(), bounds.height()).toFloat().coerceAtLeast(16f)
+        val cx = bounds.exactCenterX()
+        val cy = bounds.exactCenterY()
+        val headR = size * 0.28f
+        val headCy = cy - size * 0.04f
+
+        pngTuberShirtPaint.alpha = alpha
+        pngTuberFacePaint.alpha = alpha
+        pngTuberHairPaint.alpha = alpha
+        pngTuberHeadsetBandPaint.alpha = alpha
+        pngTuberAccentPaint.alpha = alpha
+        pngTuberEyePaint.alpha = alpha
+        pngTuberMouthPaint.alpha = alpha
+        pngTuberGlossPaint.alpha = alpha
+        pngTuberRingPaint.alpha = if (isTalking) alpha else (alpha * 0.35f).roundToInt()
+
+        // Glow ring when talking
+        if (isTalking) {
+            pngTuberRingPaint.strokeWidth = (size * 0.03f).coerceAtLeast(2f)
+            canvas.drawCircle(cx, headCy, headR * 1.48f, pngTuberRingPaint)
+        }
+
+        // Shoulders / hoodie
+        pngTuberOvalRectF.set(
+            cx - headR * 1.28f,
+            headCy + headR * 0.62f,
+            cx + headR * 1.28f,
+            headCy + headR * 1.85f
+        )
+        canvas.drawRoundRect(pngTuberOvalRectF, headR * 0.6f, headR * 0.6f, pngTuberShirtPaint)
+
+        // Headset arch
+        pngTuberHeadsetBandPaint.strokeWidth = (headR * 0.22f).coerceAtLeast(3f)
+        pngTuberOvalRectF.set(
+            cx - headR * 1.12f,
+            headCy - headR * 1.15f,
+            cx + headR * 1.12f,
+            headCy + headR * 1.05f
+        )
+        canvas.drawArc(pngTuberOvalRectF, 185f, 170f, false, pngTuberHeadsetBandPaint)
+
+        // Headset ear cups
+        val cupW = headR * 0.34f
+        val cupH = headR * 0.72f
+        pngTuberOvalRectF.set(cx - headR * 1.26f, headCy - cupH * 0.45f, cx - headR * 1.26f + cupW, headCy + cupH * 0.55f)
+        canvas.drawRoundRect(pngTuberOvalRectF, cupW * 0.5f, cupW * 0.5f, pngTuberAccentPaint)
+        pngTuberOvalRectF.set(cx + headR * 1.26f - cupW, headCy - cupH * 0.45f, cx + headR * 1.26f, headCy + cupH * 0.55f)
+        canvas.drawRoundRect(pngTuberOvalRectF, cupW * 0.5f, cupW * 0.5f, pngTuberAccentPaint)
+
+        // Head
+        canvas.drawCircle(cx, headCy, headR, pngTuberFacePaint)
+
+        // Stylised gamer hair crest
+        pngTuberOvalRectF.set(cx - headR * 1.02f, headCy - headR * 1.04f, cx + headR * 1.02f, headCy - headR * 0.08f)
+        canvas.drawArc(pngTuberOvalRectF, 180f, 180f, true, pngTuberHairPaint)
+
+        // Eyes
+        val eyeOffsetX = headR * 0.36f
+        val eyeY = headCy - headR * 0.04f
+        val eyeR = (headR * 0.14f).coerceAtLeast(2f)
+        if (isBlinking) {
+            pngTuberEyePaint.strokeWidth = (headR * 0.11f).coerceAtLeast(2f)
+            canvas.drawLine(cx - eyeOffsetX - eyeR, eyeY, cx - eyeOffsetX + eyeR, eyeY, pngTuberEyePaint)
+            canvas.drawLine(cx + eyeOffsetX - eyeR, eyeY, cx + eyeOffsetX + eyeR, eyeY, pngTuberEyePaint)
+        } else {
+            canvas.drawCircle(cx - eyeOffsetX, eyeY, eyeR, pngTuberEyePaint)
+            canvas.drawCircle(cx + eyeOffsetX, eyeY, eyeR, pngTuberEyePaint)
+            val glR = eyeR * 0.38f
+            canvas.drawCircle(cx - eyeOffsetX - glR * 0.4f, eyeY - glR * 0.4f, glR, pngTuberGlossPaint)
+            canvas.drawCircle(cx + eyeOffsetX - glR * 0.4f, eyeY - glR * 0.4f, glR, pngTuberGlossPaint)
+        }
+
+        // Mouth
+        val mouthY = headCy + headR * 0.42f
+        if (isTalking) {
+            val mw = headR * 0.30f
+            val mh = headR * 0.24f
+            pngTuberOvalRectF.set(cx - mw, mouthY - mh * 0.5f, cx + mw, mouthY + mh)
+            canvas.drawOval(pngTuberOvalRectF, pngTuberMouthPaint)
+        } else {
+            pngTuberMouthPaint.strokeWidth = (headR * 0.10f).coerceAtLeast(2f)
+            val mw = headR * 0.24f
+            canvas.drawLine(cx - mw, mouthY, cx + mw, mouthY, pngTuberMouthPaint)
         }
     }
 

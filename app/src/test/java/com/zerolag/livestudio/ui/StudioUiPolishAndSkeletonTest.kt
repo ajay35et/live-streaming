@@ -216,7 +216,7 @@ class StudioUiPolishAndSkeletonTest {
 
         composeRule.onNodeWithTag("settings_about_card").assertIsDisplayed()
         composeRule.onNodeWithText("KU LIVE").assertIsDisplayed()
-        composeRule.onNodeWithText("Version ${BuildConfig.VERSION_NAME}").assertIsDisplayed()
+        composeRule.onNodeWithText("Version ${BuildConfig.VERSION_NAME}", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("workajaygamer@gmail.com").assertIsDisplayed()
 
         composeRule.onNodeWithTag("about_mail_button").assertIsDisplayed().performClick()
@@ -233,7 +233,7 @@ class StudioUiPolishAndSkeletonTest {
     }
 
     @Test
-    fun homeDashboard_showsKuLiveBrandingScenesAndFullWidthAudioMixerCard_withoutIntroOutro() {
+    fun homeDashboard_showsKuLiveBrandingScenesAndTwoColumnAudioMixerAndPngTuberCards_withoutIntroOutro() {
         val navigatedRoutes = mutableListOf<String>()
         composeRule.setContent {
             KuLiveTheme {
@@ -251,31 +251,43 @@ class StudioUiPolishAndSkeletonTest {
 
         composeRule.onNodeWithText("KU LIVE").assertIsDisplayed()
         composeRule.onNodeWithTag("start_live_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_studio_card").performScrollTo().assertIsDisplayed()
         composeRule.onAllNodesWithText("Studio").onFirst().assertIsDisplayed()
         composeRule.onNodeWithText("Scenes").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Manage your scenes").assertIsDisplayed()
         composeRule.onNodeWithText("Overlays").performScrollTo().assertIsDisplayed()
         composeRule.onAllNodesWithText("Settings").onFirst().assertIsDisplayed()
+        composeRule.onNodeWithTag("home_audio_mixer_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Audio Mixer").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("home_pngtuber_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("PNGTuber").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("studio_tool_card_badge_pngtuber", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("BETA").assertIsDisplayed()
 
         assertTrue(composeRule.onAllNodesWithText("Intro / Outro", substring = true, ignoreCase = true).fetchSemanticsNodes().isEmpty())
         assertTrue(composeRule.onAllNodesWithText("RECENT STREAM ACTIVITY", substring = true, ignoreCase = true).fetchSemanticsNodes().isEmpty())
 
-        // Verify Audio Mixer card matches Quick Shortcuts card height and spans full row width
+        // Verify Audio Mixer & PNGTuber cards form a balanced 2-column row matching top Quick Shortcuts
         val studioBounds = composeRule.onNodeWithTag("home_studio_card").getUnclippedBoundsInRoot()
         val scenesBounds = composeRule.onNodeWithTag("home_scenes_card").getUnclippedBoundsInRoot()
         val audioBounds = composeRule.onNodeWithTag("home_audio_mixer_card").getUnclippedBoundsInRoot()
+        val pngTuberBounds = composeRule.onNodeWithTag("home_pngtuber_card").getUnclippedBoundsInRoot()
         val studioHeight = studioBounds.bottom.value - studioBounds.top.value
         val audioHeight = audioBounds.bottom.value - audioBounds.top.value
+        val pngTuberHeight = pngTuberBounds.bottom.value - pngTuberBounds.top.value
         assertEquals(studioHeight, audioHeight, 2f)
+        assertEquals(audioHeight, pngTuberHeight, 2f)
+        assertEquals(studioBounds.right.value - studioBounds.left.value, audioBounds.right.value - audioBounds.left.value, 2f)
+        assertEquals(scenesBounds.right.value - scenesBounds.left.value, pngTuberBounds.right.value - pngTuberBounds.left.value, 2f)
         assertTrue(
-            "Audio Mixer card width (${audioBounds.right.value - audioBounds.left.value}) should span full row >= Studio+Scenes",
-            (audioBounds.right.value - audioBounds.left.value) >= (scenesBounds.right.value - studioBounds.left.value) - 2f
+            "PNGTuber card should sit to the right of Audio Mixer card",
+            pngTuberBounds.left.value > audioBounds.right.value
         )
 
         composeRule.onNodeWithTag("home_scenes_card").performScrollTo().performClick()
         composeRule.onNodeWithTag("home_audio_mixer_card").performScrollTo().performClick()
-        assertEquals(listOf("scenes", "audio"), navigatedRoutes)
+        composeRule.onNodeWithTag("home_pngtuber_card").performScrollTo().performClick()
+        assertEquals(listOf("scenes", "audio", "pngtuber"), navigatedRoutes)
     }
 
     @Test

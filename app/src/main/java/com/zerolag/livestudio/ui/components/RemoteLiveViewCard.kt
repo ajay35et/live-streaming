@@ -69,6 +69,15 @@ internal fun generateRemoteQrBitmap(content: String, sizePx: Int = 420): Bitmap?
     }
 }
 
+internal fun ensureHttpRemoteUrl(rawUrl: String?): String? {
+    val trimmed = rawUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return when {
+        trimmed.startsWith("http://", ignoreCase = true) -> "http://${trimmed.substring(7)}"
+        trimmed.startsWith("https://", ignoreCase = true) -> "http://${trimmed.substring(8)}"
+        else -> "http://$trimmed"
+    }
+}
+
 @Composable
 fun RemoteLiveViewCard(
     modifier: Modifier = Modifier
@@ -93,7 +102,7 @@ fun RemoteLiveViewCard(
 
     var showResetKeyConfirmDialog by remember { mutableStateOf(false) }
 
-    val activeUrl = serverStatus.url
+    val activeUrl = ensureHttpRemoteUrl(serverStatus.url)
     val qrBitmap by produceState<Bitmap?>(initialValue = null, activeUrl) {
         value = if (activeUrl != null) {
             withContext(Dispatchers.Default) {
@@ -262,6 +271,13 @@ fun RemoteLiveViewCard(
                                     .testTag("remote_live_view_url")
                             )
                         }
+
+                        Text(
+                            text = "Stays active until app is closed. Use http:// on same Wi-Fi or Hotspot.",
+                            color = colors.textMuted,
+                            fontSize = 11.sp,
+                            modifier = Modifier.testTag("remote_live_view_stays_active_note")
+                        )
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),

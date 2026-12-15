@@ -76,6 +76,13 @@ class RemoteControlServer internal constructor(
         val noLanIpError: Boolean = false
     )
 
+    internal data class NetworkInterfaceSnapshot(
+        val name: String,
+        val isUp: Boolean,
+        val isLoopback: Boolean,
+        val ipv4Addresses: List<String>
+    )
+
     private object TooManyRequestsStatus : Response.IStatus {
         override fun getDescription(): String = "429 Too Many Requests"
         override fun getRequestStatus(): Int = 429
@@ -819,19 +826,89 @@ class RemoteControlServer internal constructor(
             }
         }
 
+        @Volatile
+        internal var lanIpResolverOverrideForTest: ((Context) -> String?)? = null
+
+        private fun readNetworkInterfaceSnapshots(): List<NetworkInterfaceSnapshot> {
+            return try {
+                Collections.list(NetworkInterface.getNetworkInterfaces()).map { iface ->
+                    val ipv4s = Collections.list(iface.inetAddresses).mapNotNull { addr ->
+                        if (addr is Inet4Address && !addr.isLoopbackAddress) addr.hostAddress else null
+                    }
+                    NetworkInterfaceSnapshot(
+                        name = iface.name.orEmpty(),
+                        isUp = iface.isUp,
+                        isLoopback = iface.isLoopback,
+                        ipv4Addresses = ipv4s
+                    )
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "NetworkInterface hotspot IP lookup error: ${e.message}")
+                emptyList()
+            }
+        }
+
+        internal fun resolveLanIpv4FromInterfaceSnapshots(
+            interfaces: List<NetworkInterfaceSnapshot>,
+            includeSecondaryLanInterfaces: Boolean = true
+        ): String? {
+            var secondaryFallback: String? = null
+            for (iface in interfaces) {
+                if (!iface.isUp || iface.isLoopback) continue
+                val name = iface.name.lowercase(java.util.Locale.US)
+                val isCellularOrVirtual = name.startsWith("rmnet") ||
+                    name.startsWith("ccmni") ||
+                    name.startsWith("tun") ||
+                    name.startsWith("ppp") ||
+                    name.startsWith("dummy") ||
+                    name.startsWith("clat") ||
+                    name.startsWith("v4-")
+                if (isCellularOrVirtual) continue
+
+                val isWifiOrHotspot = name.startsWith("wlan") ||
+                    name.startsWith("ap") ||
+                    name.startsWith("swlan") ||
+                    name.startsWith("softap")
+                val isSecondaryLan = includeSecondaryLanInterfaces &&
+                    (name.startsWith("eth") || name.startsWith("rndis"))
+                if (!isWifiOrHotspot && !isSecondaryLan) continue
+
+                for (host in iface.ipv4Addresses) {
+                    if (isPrivateLanIpv4(host)) {
+                        if (isWifiOrHotspot) return host
+                        if (secondaryFallback == null) secondaryFallback = host
+                    }
+                }
+            }
+            return secondaryFallback
+        }
+
         fun resolveLanIpv4Address(context: Context): String? {
+            lanIpResolverOverrideForTest?.let { return it.invoke(context) }
+
+            var activeIsCellularOrVpn = false
+            var nonCellularFallback: String? = null
+
             // 1. ConnectivityManager + LinkProperties (WiFi / Ethernet private IPv4)
             try {
                 val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                 if (cm != null) {
+                    val activeNetwork = cm.activeNetwork
+                    val activeCaps = activeNetwork?.let { cm.getNetworkCapabilities(it) }
+                    if (activeCaps != null) {
+                        val activeWifiOrEth = activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                            activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                        activeIsCellularOrVpn = activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+                            (activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) && !activeWifiOrEth)
+                    }
+
                     val candidateNetworks = mutableListOf<Network>()
-                    cm.activeNetwork?.let { candidateNetworks.add(it) }
+                    activeNetwork?.let { candidateNetworks.add(it) }
                     @Suppress("DEPRECATION")
                     cm.allNetworks.forEach { n ->
                         if (n !in candidateNetworks) candidateNetworks.add(n)
                     }
 
-                    var nonCellularFallback: String? = null
                     for (network in candidateNetworks) {
                         val caps = cm.getNetworkCapabilities(network) ?: continue
                         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
@@ -852,47 +929,87 @@ class RemoteControlServer internal constructor(
                             }
                         }
                     }
-                    if (nonCellularFallback != null) return nonCellularFallback
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "ConnectivityManager LAN IP lookup error: ${e.message}")
             }
 
-            // 2. Mobile Hotspot / Tethering fallback via NetworkInterface (e.g. 192.168.43.1 on ap0/wlan0)
-            try {
-                val interfaces = Collections.list(NetworkInterface.getNetworkInterfaces())
-                for (iface in interfaces) {
-                    if (!iface.isUp || iface.isLoopback) continue
-                    val name = iface.name.lowercase()
-                    val isCellularOrVirtual = name.startsWith("rmnet") ||
-                        name.startsWith("ccmni") ||
-                        name.startsWith("tun") ||
-                        name.startsWith("ppp") ||
-                        name.startsWith("dummy")
-                    if (isCellularOrVirtual) continue
+            // 2. Immediate fallback to active wlan / ap / softap / swlan private IPv4 interfaces
+            //    whenever activeNetwork is cellular or VPN (or when Hotspot is active without a CM Network)
+            val interfaceSnapshots = readNetworkInterfaceSnapshots()
+            val wifiOrHotspotIp = resolveLanIpv4FromInterfaceSnapshots(
+                interfaces = interfaceSnapshots,
+                includeSecondaryLanInterfaces = false
+            )
+            if (wifiOrHotspotIp != null) return wifiOrHotspotIp
 
-                    val isLanOrHotspotIface = name.startsWith("wlan") ||
-                        name.startsWith("ap") ||
-                        name.startsWith("swlan") ||
-                        name.startsWith("softap") ||
-                        name.startsWith("eth") ||
-                        name.startsWith("rndis")
-                    if (!isLanOrHotspotIface) continue
-
-                    for (addr in Collections.list(iface.inetAddresses)) {
-                        if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                            val host = addr.hostAddress
-                            if (isPrivateLanIpv4(host)) {
-                                return host
-                            }
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "NetworkInterface hotspot IP lookup error: ${e.message}")
+            if (!activeIsCellularOrVpn && nonCellularFallback != null) {
+                return nonCellularFallback
             }
 
-            return null
+            // 3. Secondary LAN interface fallback (eth / rndis) or remaining non-cellular CM fallback
+            val secondaryIp = resolveLanIpv4FromInterfaceSnapshots(
+                interfaces = interfaceSnapshots,
+                includeSecondaryLanInterfaces = true
+            )
+            if (secondaryIp != null) return secondaryIp
+
+            return nonCellularFallback
+        }
+
+        fun onAppStarted(context: Context) {
+            val appCtx = context.applicationContext
+            val task = Runnable {
+                ensureNetworkCallbackRegistered(appCtx)
+                val prefs = StudioPreferences(appCtx)
+                val sp = appCtx.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+                if (!sp.contains("remote_live_view_enabled")) {
+                    val existingKey = prefs.getRemoteLiveViewKeySync().trim()
+                    val keyToUse = existingKey.ifEmpty { generateSecureKey() }
+                    runBlocking {
+                        prefs.enableRemoteLiveViewPreservingKey(keyToUse)
+                    }
+                }
+                syncLifecycleInternal(appCtx, isAppForeground = true)
+            }
+            if (shouldRunOffMainThread()) serverExecutor.execute(task) else task.run()
+        }
+
+        fun onAppDestroyed(context: Context, isFinishing: Boolean) {
+            val appCtx = context.applicationContext
+            val task = Runnable {
+                synchronized(lifecycleLock) {
+                    cachedAppForeground = false
+                    val engineLive = try {
+                        RtmpStreamEngine.getExistingInstanceOrNull()?.isSessionLive() == true
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (isFinishing && !cachedStreamLive && !engineLive) {
+                        stopInternalLocked()
+                        val prefs = StudioPreferences(appCtx)
+                        val enabled = prefs.isRemoteLiveViewEnabledSync()
+                        val key = prefs.getRemoteLiveViewKeySync()
+                        val lanIp = resolveLanIpv4Address(appCtx)
+                        val allowStop = prefs.isRemoteStopAllowedSync()
+                        updateServerStateIfChanged(
+                            RemoteServerStatus(
+                                enabled = enabled,
+                                isRunning = false,
+                                port = null,
+                                lanIp = lanIp,
+                                key = key,
+                                url = null,
+                                allowRemoteStop = allowStop,
+                                noLanIpError = enabled && lanIp == null
+                            )
+                        )
+                    } else {
+                        syncLifecycleInternal(appCtx, isAppForeground = false)
+                    }
+                }
+            }
+            if (shouldRunOffMainThread()) serverExecutor.execute(task) else task.run()
         }
 
         fun onAppForegroundChanged(context: Context, isForeground: Boolean) {
@@ -1036,7 +1153,9 @@ class RemoteControlServer internal constructor(
                     runBlocking { prefs.setRemoteLiveViewKey(key) }
                 }
 
-                val shouldRun = enabled && lanIp != null && (cachedStreamLive || cachedAppForeground)
+                // Keep server continuously running across foreground/background states
+                // and before/during/after live streams as long as enabled and a LAN IP is present.
+                val shouldRun = enabled && lanIp != null
 
                 if (shouldRun) {
                     val boundPort = startInternalLocked(appCtx, prefs)

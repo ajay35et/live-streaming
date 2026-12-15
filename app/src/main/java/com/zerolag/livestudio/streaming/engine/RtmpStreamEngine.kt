@@ -1,11 +1,16 @@
 package com.zerolag.livestudio.streaming.engine
 
+import android.Manifest
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.media.AudioFormat
+import android.media.AudioRecord
 import android.media.MediaCodecList
 import android.media.MediaFormat
+import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.net.ConnectivityManager
 import android.net.Network
@@ -15,6 +20,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.example.BuildConfig
 import com.zerolag.livestudio.data.models.AudioEffectAttachStatus
 import com.zerolag.livestudio.data.models.AudioMixMode
@@ -351,6 +357,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
     val micGateStrength: StateFlow<DspStrength> = _micGateStrength.asStateFlow()
 
     private var micLevelJob: Job? = null
+    private var micPreviewMonitorJob: Job? = null
     private var internalAudioLevelJob: Job? = null
     private var finalMixLevelJob: Job? = null
     private var internalSilenceJob: Job? = null
@@ -382,6 +389,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         rtmpClient.maxReconnectMinutesProvider = { 0 }
         rtmpClient.isPausedProvider = { _isPaused.value }
         rtmpClient.onRequestKeyframe = { videoEncoder?.requestKeyFrame() }
+        rtmpClient.onBitrateAdjusted = { newBitrateKbps -> applyAdjustedVideoBitrate(newBitrateKbps) }
         rtmpClient.onPipelineRestartRequired = { restartEncodersAfterReconnectFailures() }
         rtmpClient.onReconnectedClockReset = { newStartTimeNanos, bufferedOffsetMs ->
             val vLast = if (bufferedOffsetMs > 0L) bufferedOffsetMs else -1L
@@ -1244,7 +1252,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
     fun setPaused(paused: Boolean) {
         val wasPaused = _isPaused.value
         _isPaused.value = paused
-        rtmpClient.setPausedState(paused)
+        rtmpClient.setPausedState(paused, notifyBitrateRestore = paused)
         val diag = rtmpClient.diagnostics.value
         Log.i(
             TAG,
@@ -1565,11 +1573,24 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         return effective.coerceAtLeast(300)
     }
 
+    internal fun applyAdjustedVideoBitrate(newBitrateKbps: Int) {
+        var effectiveBitrate = newBitrateKbps
+        if (isMobileNetworkCapActive) {
+            effectiveBitrate = minOf(effectiveBitrate, MOBILE_BITRATE_CAP_KBPS)
+        }
+        val cap = currentThermalBitrateCapKbps
+        if (cap > 0) {
+            effectiveBitrate = minOf(effectiveBitrate, cap)
+        }
+        videoEncoder?.setVideoBitrate(effectiveBitrate)
+    }
+
     private fun applyEffectiveVideoBitrateAndFps(targetBitrateKbps: Int, targetFps: Int) {
         val audioBitrate = _currentProfile.value?.audioBitrateKbps ?: 128
         renderTargetFps = targetFps.coerceAtLeast(15)
         rtmpClient.setTargetBitrateKbps(targetBitrateKbps, audioBitrate)
-        videoEncoder?.setVideoBitrate(targetBitrateKbps)
+        val appliedBitrate = minOf(targetBitrateKbps, rtmpClient.getCurrentBitrateSettingKbps())
+        videoEncoder?.setVideoBitrate(appliedBitrate)
         browserLayerManager.updateStreamFps(renderTargetFps)
         if (rtmpClient.isSessionPublishing()) {
             val (w, h) = _canvasDimensions.value
@@ -1873,21 +1894,14 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         rtmpClient.setVideoEncoderStatus(true)
 
         rtmpClient.onBitrateAdjusted = { newBitrateKbps ->
-            var effectiveBitrate = newBitrateKbps
-            if (isMobileNetworkCapActive) {
-                effectiveBitrate = minOf(effectiveBitrate, MOBILE_BITRATE_CAP_KBPS)
-            }
-            val cap = currentThermalBitrateCapKbps
-            if (cap > 0) {
-                effectiveBitrate = minOf(effectiveBitrate, cap)
-            }
-            videoEncoder?.setVideoBitrate(effectiveBitrate)
+            applyAdjustedVideoBitrate(newBitrateKbps)
         }
 
         if (!com.zerolag.livestudio.streaming.service.LiveStreamService.isForegroundReadyForMicAndProjection(context)) {
             com.zerolag.livestudio.streaming.service.LiveStreamService.ensureForegroundStartedAndAwait(context, timeoutMs = 1_500L)
         }
 
+        stopMicPreviewMonitor()
         val hasExternalAudioOutput = AudioGlitchLogger.isExternalAudioOutputConnected(context)
         _isExternalAudioOutputConnected.value = hasExternalAudioOutput
         val echoMode = studioPrefs.getEchoCancellationModeSync()
@@ -2026,9 +2040,14 @@ class RtmpStreamEngine private constructor(private val context: Context) {
 
         val effectiveBitrate = if (decision.bitrateCapKbps > 0) decision.bitrateCapKbps else baseBitrate
         val clampedBitrate = if (isMobileNetworkCapActive) minOf(effectiveBitrate, MOBILE_BITRATE_CAP_KBPS) else effectiveBitrate
+        val finalBitrate = if (rtmpClient.isReconnectBitrateRecoveryActive()) {
+            minOf(clampedBitrate, rtmpClient.getCurrentBitrateSettingKbps())
+        } else {
+            clampedBitrate
+        }
         val clampedFps = if (isMobileNetworkCapActive) minOf(decision.targetFps, MOBILE_FPS_CAP) else decision.targetFps
         renderTargetFps = clampedFps
-        videoEncoder?.setVideoBitrate(clampedBitrate)
+        videoEncoder?.setVideoBitrate(finalBitrate)
         videoPlayerManager.setThermal720pCap(decision.capVideoLayers720p)
         browserLayerManager.updateStreamFps(clampedFps)
 
@@ -2089,6 +2108,9 @@ class RtmpStreamEngine private constructor(private val context: Context) {
     }
 
     private fun attachAudioLevelCollectors(encoder: AudioEncoder) {
+        encoder.onFastMicLevelSample = { level ->
+            compositor.updateLiveMicLevel(level)
+        }
         micLevelJob?.cancel()
         micLevelJob = scope.launch(Dispatchers.Default) {
             var lastEmitMs = 0L
@@ -2230,10 +2252,15 @@ class RtmpStreamEngine private constructor(private val context: Context) {
             val width = videoEncoder?.getWidth() ?: _canvasDimensions.value.first.coerceAtLeast(320)
             val height = videoEncoder?.getHeight() ?: _canvasDimensions.value.second.coerceAtLeast(240)
             val fps = renderTargetFps.coerceAtLeast(15)
-            val bitrate = (currentThermalBitrateCapKbps.takeIf { it > 0 }
+            val rawBitrate = (currentThermalBitrateCapKbps.takeIf { it > 0 }
                 ?: videoEncoder?.getCurrentBitrateKbps()
                 ?: _currentProfile.value?.videoBitrateKbps
                 ?: 3500).coerceAtLeast(500)
+            val bitrate = if (rtmpClient.isReconnectBitrateRecoveryActive()) {
+                minOf(rawBitrate, rtmpClient.getCurrentBitrateSettingKbps()).coerceAtLeast(500)
+            } else {
+                rawBitrate
+            }
 
             encoderRestartCountForTest++
             StreamDiagnosticLogger.logEvent(
@@ -2627,6 +2654,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         videoEncoder = null
         audioEncoder?.stop()
         audioEncoder = null
+        compositor.updateLiveMicLevel(0f)
         sessionWorkingMicSource = null
         _dualMicDiagnostics.value = DualMicDiagnostics(
             echoCancellationMode = resolveEffectiveEchoCancellationMode()
@@ -2771,6 +2799,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
 
         audioEncoder?.stop()
         audioEncoder = null
+        compositor.updateLiveMicLevel(0f)
         sessionWorkingMicSource = null
         _dualMicDiagnostics.value = DualMicDiagnostics(
             echoCancellationMode = resolveEffectiveEchoCancellationMode()
@@ -2791,5 +2820,88 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         }
         _isPaused.value = false
         _captureWarning.value = null
+    }
+
+    fun startMicPreviewMonitor() {
+        if (isSessionLive() || audioEncoder != null) return
+        if (micPreviewMonitorJob?.isActive == true) return
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            return
+        }
+        micPreviewMonitorJob = scope.launch(Dispatchers.IO) {
+            var recorder: AudioRecord? = null
+            try {
+                val sampleRates = intArrayOf(16000, 48000, 44100)
+                for (sr in sampleRates) {
+                    val minBuf = AudioRecord.getMinBufferSize(
+                        sr,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT
+                    )
+                    if (minBuf <= 0) continue
+                    val candidate = try {
+                        AudioRecord(
+                            MediaRecorder.AudioSource.MIC,
+                            sr,
+                            AudioFormat.CHANNEL_IN_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT,
+                            (minBuf * 2).coerceAtLeast(2048)
+                        )
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (candidate != null && candidate.state == AudioRecord.STATE_INITIALIZED) {
+                        recorder = candidate
+                        break
+                    } else {
+                        runCatching { candidate?.release() }
+                    }
+                }
+                val activeRecorder = recorder ?: return@launch
+                activeRecorder.startRecording()
+                val buf = ShortArray(512)
+                var lastUiPushMs = 0L
+                while (isActive && !isSessionLive() && audioEncoder == null) {
+                    val read = activeRecorder.read(buf, 0, buf.size)
+                    if (read > 0) {
+                        var sumSq = 0.0
+                        for (i in 0 until read) {
+                            val s = buf[i].toDouble()
+                            sumSq += s * s
+                        }
+                        val rms = (kotlin.math.sqrt(sumSq / read) / 32768.0).toFloat().coerceIn(0f, 1f)
+                        val effective = if (_isMicMuted.value) 0f else (rms * _micVolume.value).coerceIn(0f, 1f)
+                        compositor.updateLiveMicLevel(effective)
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastUiPushMs >= 120L) {
+                            lastUiPushMs = now
+                            _micLevel.value = effective
+                        }
+                    } else if (read < 0) {
+                        delay(50)
+                    }
+                }
+            } catch (_: SecurityException) {
+                // Permission revoked mid-preview
+            } catch (_: Exception) {
+                // Non-fatal on headless/emulator environments without capture hardware
+            } finally {
+                runCatching { recorder?.stop() }
+                runCatching { recorder?.release() }
+                if (!isSessionLive() && audioEncoder == null) {
+                    compositor.updateLiveMicLevel(0f)
+                    _micLevel.value = 0f
+                }
+            }
+        }
+    }
+
+    fun stopMicPreviewMonitor() {
+        micPreviewMonitorJob?.cancel()
+        micPreviewMonitorJob = null
+        if (!isSessionLive() && audioEncoder == null) {
+            compositor.updateLiveMicLevel(0f)
+            _micLevel.value = 0f
+        }
     }
 }

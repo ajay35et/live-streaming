@@ -1012,6 +1012,45 @@ fun AppNavigation(
             )
         }
 
+        composable("pngtuber") {
+            val pngTuberRepo = remember(context) {
+                com.zerolag.livestudio.data.repository.PngTuberRepository.getInstance(context)
+            }
+            val profiles by pngTuberRepo.profiles.collectAsStateWithLifecycle()
+            PngTuberManagerScreen(
+                profiles = profiles,
+                onCreateProfile = { name, s1, s2, s3, s4 ->
+                    pngTuberRepo.createCustomProfile(
+                        name = name,
+                        eyesOpenMouthClosedUri = s1,
+                        eyesOpenMouthOpenUri = s2,
+                        eyesClosedMouthClosedUri = s3,
+                        eyesClosedMouthOpenUri = s4
+                    )
+                },
+                onUpdateProfile = { profileId, newName, s1, s2, s3, s4 ->
+                    val updated = pngTuberRepo.updateProfile(
+                        profileId = profileId,
+                        newName = newName,
+                        eyesOpenMouthClosedUri = s1,
+                        eyesOpenMouthOpenUri = s2,
+                        eyesClosedMouthClosedUri = s3,
+                        eyesClosedMouthOpenUri = s4
+                    )
+                    if (updated != null) {
+                        studioViewModel.updatePngTuberProfileNameInAllScenes(profileId, updated.name)
+                    }
+                },
+                onDeleteProfile = { profile ->
+                    val deleted = pngTuberRepo.deleteProfile(profile.id)
+                    if (deleted) {
+                        studioViewModel.removeDeletedPngTuberProfileFromAllScenes(profile.id)
+                    }
+                },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
         composable("settings") {
             val screenScaleMode by studioViewModel.screenScaleMode.collectAsStateWithLifecycle()
             val activeCanvasMode by studioViewModel.activeCanvasMode.collectAsStateWithLifecycle()

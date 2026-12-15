@@ -388,7 +388,7 @@ class VerticalModeProfileIsolationTest {
         StreamDiagnosticLogger.logEvent("STREAM_STOP", "durationSec=20 reconnects=0 downtimeMs=0 drops=0", nowMs = t0 + 20_000L)
 
         val verticalReport = SessionReportGenerator.buildReport(context, nowMs = t0 + 25_000L).fullText
-        assertTrue(verticalReport.contains("Mode: Vertical (Beta) 720x1280"))
+        assertTrue(verticalReport.contains("Mode: Vertical 720x1280"))
 
         StreamDiagnosticLogger.clear()
         StreamDiagnosticLogger.logEvent(

@@ -23,7 +23,9 @@ import com.zerolag.livestudio.data.models.StreamDestination
 import com.zerolag.livestudio.data.models.StreamProfileEntity
 import com.zerolag.livestudio.data.models.normalizeStreamOrientation
 import com.zerolag.livestudio.data.models.withNormalizedOrientation
+import com.zerolag.livestudio.data.models.PngTuberProfile
 import com.zerolag.livestudio.data.preferences.StudioPreferences
+import com.zerolag.livestudio.data.repository.PngTuberRepository
 import com.zerolag.livestudio.streaming.engine.RtmpStreamEngine
 import com.zerolag.livestudio.streaming.service.FloatingControlManager
 import com.zerolag.livestudio.util.MediaStorageUtil
@@ -114,7 +116,8 @@ data class ParsedBackup(
     val appSettings: BackupAppSettings?,
     val totalSourceCount: Int,
     val missingMediaCount: Int,
-    val activeCanvasMode: CanvasMode? = null
+    val activeCanvasMode: CanvasMode? = null,
+    val pngtuberProfiles: List<PngTuberProfile> = emptyList()
 )
 
 @Immutable
@@ -311,6 +314,8 @@ object BackupManager {
             scenesArray.put(sceneObj)
         }
 
+        val pngtuberProfiles = PngTuberRepository.getInstance(appContext).getProfilesSync()
+
         val root = JSONObject().apply {
             put("backupVersion", BACKUP_VERSION)
             put("appVersion", BuildConfig.VERSION_NAME)
@@ -318,6 +323,7 @@ object BackupManager {
             put("exportedAt", System.currentTimeMillis())
             put("activeCanvasMode", studioPrefs.getActiveCanvasModeSync().id)
             put("scenes", scenesArray)
+            put("pngtuberProfiles", PngTuberProfile.toJsonArray(pngtuberProfiles))
 
             if (selectedProfile != null) {
                 put(
@@ -654,6 +660,10 @@ object BackupManager {
             null
         }
 
+        val parsedPngTuberProfiles = root.optJSONArray("pngtuberProfiles")?.let { arr ->
+            PngTuberProfile.decodeListFromJson(arr.toString())
+        } ?: emptyList()
+
         return ParsedBackup(
             backupVersion = version,
             appVersion = appVersion,
@@ -662,7 +672,8 @@ object BackupManager {
             appSettings = appSettings,
             totalSourceCount = totalSources,
             missingMediaCount = missingMediaCount,
-            activeCanvasMode = activeCanvasMode
+            activeCanvasMode = activeCanvasMode,
+            pngtuberProfiles = parsedPngTuberProfiles
         )
     }
 
@@ -821,6 +832,9 @@ object BackupManager {
             settings.micGateStrength?.let { studioPrefs.setMicGateStrength(it) }
             studioPrefs.setScreenLookSettingsForCanvas(CanvasMode.LANDSCAPE, settings.landscapeScreenLook)
             studioPrefs.setScreenLookSettingsForCanvas(CanvasMode.VERTICAL, settings.verticalScreenLook)
+        }
+        if (parsedBackup.pngtuberProfiles.isNotEmpty()) {
+            PngTuberRepository.getInstance(context).replaceProfilesFromBackup(parsedBackup.pngtuberProfiles)
         }
 
         if (applyToRuntimeEngine) {

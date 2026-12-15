@@ -44,11 +44,13 @@ class RemoteControlServerTest {
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        RemoteControlServer.lanIpResolverOverrideForTest = null
         RemoteControlServer.stop(context)
     }
 
     @After
     fun tearDown() {
+        RemoteControlServer.lanIpResolverOverrideForTest = null
         RemoteControlServer.stop(context)
     }
 
@@ -798,5 +800,134 @@ class RemoteControlServerTest {
             RemoteControlServer.stop(context)
             runCatching { blocker?.close() }
         }
+    }
+
+    @Test
+    fun testAutoStartContinuousLifecyclePermanentUrlAndOnlyStopsOnDisableOrFinishingOffline() = runBlocking {
+        val prefs = StudioPreferences(context)
+        RemoteControlServer.lanIpResolverOverrideForTest = { "192.168.43.1" }
+
+        // 1. Fresh install: onAppStarted enables Remote Live View by default, generates key, binds default 8080 (or first free)
+        RemoteControlServer.onAppStarted(context)
+        val initialStatus = RemoteControlServer.serverState.value
+        assertTrue(prefs.isRemoteLiveViewEnabledSync())
+        assertTrue(initialStatus.enabled)
+        assertTrue(initialStatus.isRunning)
+        assertNotNull(initialStatus.port)
+        assertTrue(initialStatus.port in RemoteControlServer.PORT_START..RemoteControlServer.PORT_END)
+        val permanentUrl = initialStatus.url
+        assertNotNull(permanentUrl)
+        assertTrue(permanentUrl!!.startsWith("http://192.168.43.1:${initialStatus.port}/?key="))
+        val savedKey = prefs.getRemoteLiveViewKeySync()
+        val savedPort = prefs.getRemotePortSync()
+        assertEquals(16, savedKey.length)
+        assertEquals(initialStatus.port, savedPort)
+
+        // 2. Minimizing/backgrounding app MUST NOT stop server or change URL
+        RemoteControlServer.onAppForegroundChanged(context, false)
+        var status = RemoteControlServer.serverState.value
+        assertTrue("Server must stay running when app goes to background", status.isRunning)
+        assertEquals(permanentUrl, status.url)
+
+        // 3. Going live and stopping stream MUST NOT stop server or change URL
+        RemoteControlServer.onStreamLiveChanged(context, true)
+        assertTrue(RemoteControlServer.serverState.value.isRunning)
+        assertEquals(permanentUrl, RemoteControlServer.serverState.value.url)
+
+        RemoteControlServer.onStreamLiveChanged(context, false)
+        status = RemoteControlServer.serverState.value
+        assertTrue("Server must stay running after stream stops", status.isRunning)
+        assertEquals(permanentUrl, status.url)
+
+        // 4. Configuration change (onAppDestroyed isFinishing = false) MUST NOT stop server
+        RemoteControlServer.onAppDestroyed(context, isFinishing = false)
+        assertTrue(RemoteControlServer.serverState.value.isRunning)
+        assertEquals(permanentUrl, RemoteControlServer.serverState.value.url)
+
+        // 5. Finishing MainActivity while stream is still LIVE MUST NOT stop server
+        RemoteControlServer.onStreamLiveChanged(context, true)
+        RemoteControlServer.onAppDestroyed(context, isFinishing = true)
+        assertTrue(RemoteControlServer.serverState.value.isRunning)
+        assertEquals(permanentUrl, RemoteControlServer.serverState.value.url)
+
+        // 6. Finishing MainActivity when stream is offline DOES stop server cleanly
+        RemoteControlServer.onStreamLiveChanged(context, false)
+        RemoteControlServer.onAppDestroyed(context, isFinishing = true)
+        assertFalse("Server should stop when MainActivity finishes and no stream is active", RemoteControlServer.serverState.value.isRunning)
+
+        // 7. Re-opening app restores exact same permanent URL (same saved port + same saved key)
+        RemoteControlServer.onAppStarted(context)
+        val reopenedStatus = RemoteControlServer.serverState.value
+        assertTrue(reopenedStatus.isRunning)
+        assertEquals(savedKey, prefs.getRemoteLiveViewKeySync())
+        assertEquals(savedPort, reopenedStatus.port)
+        assertEquals(permanentUrl, reopenedStatus.url)
+
+        // 8. Explicit toggle OFF stops server and stays OFF on subsequent onAppStarted()
+        RemoteControlServer.setRemoteEnabled(context, false)
+        assertFalse(prefs.isRemoteLiveViewEnabledSync())
+        assertFalse(RemoteControlServer.serverState.value.isRunning)
+
+        RemoteControlServer.onAppStarted(context)
+        assertFalse("Explicitly disabled Remote Live View must remain disabled on app reopen", prefs.isRemoteLiveViewEnabledSync())
+        assertFalse(RemoteControlServer.serverState.value.isRunning)
+
+        // Re-enabling keeps exact same saved key & permanent URL until rotateKey()
+        RemoteControlServer.setRemoteEnabled(context, true)
+        assertEquals(permanentUrl, RemoteControlServer.serverState.value.url)
+
+        // 9. Explicit rotateKey updates key in URL while staying running
+        val rotated = RemoteControlServer.rotateKey(context)
+        assertNotEquals(savedKey, rotated)
+        assertTrue(RemoteControlServer.serverState.value.isRunning)
+        assertEquals("http://192.168.43.1:$savedPort/?key=$rotated", RemoteControlServer.serverState.value.url)
+
+        RemoteControlServer.stop(context)
+    }
+
+    @Test
+    fun testLanInterfaceFallbackChecksWlanApSoftapSwlanAndHttpUrlFormatting() {
+        val cellularOnly = listOf(
+            RemoteControlServer.NetworkInterfaceSnapshot("rmnet_data0", isUp = true, isLoopback = false, ipv4Addresses = listOf("10.123.45.6")),
+            RemoteControlServer.NetworkInterfaceSnapshot("tun0", isUp = true, isLoopback = false, ipv4Addresses = listOf("10.8.0.2")),
+            RemoteControlServer.NetworkInterfaceSnapshot("dummy0", isUp = true, isLoopback = false, ipv4Addresses = listOf("192.168.100.1"))
+        )
+        assertNull(RemoteControlServer.resolveLanIpv4FromInterfaceSnapshots(cellularOnly))
+
+        val hotspotAp0 = cellularOnly + RemoteControlServer.NetworkInterfaceSnapshot(
+            name = "ap0",
+            isUp = true,
+            isLoopback = false,
+            ipv4Addresses = listOf("192.168.43.1")
+        )
+        assertEquals("192.168.43.1", RemoteControlServer.resolveLanIpv4FromInterfaceSnapshots(hotspotAp0))
+
+        val samsungSoftap = cellularOnly + RemoteControlServer.NetworkInterfaceSnapshot(
+            name = "swlan0",
+            isUp = true,
+            isLoopback = false,
+            ipv4Addresses = listOf("172.20.10.1")
+        )
+        assertEquals("172.20.10.1", RemoteControlServer.resolveLanIpv4FromInterfaceSnapshots(samsungSoftap))
+
+        val softapNamed = cellularOnly + RemoteControlServer.NetworkInterfaceSnapshot(
+            name = "softap0",
+            isUp = true,
+            isLoopback = false,
+            ipv4Addresses = listOf("10.42.0.1")
+        )
+        assertEquals("10.42.0.1", RemoteControlServer.resolveLanIpv4FromInterfaceSnapshots(softapNamed))
+
+        val wlanAfterSecondary = listOf(
+            RemoteControlServer.NetworkInterfaceSnapshot("eth0", isUp = true, isLoopback = false, ipv4Addresses = listOf("172.17.0.2")),
+            RemoteControlServer.NetworkInterfaceSnapshot("wlan0", isUp = true, isLoopback = false, ipv4Addresses = listOf("192.168.1.55"))
+        )
+        assertEquals("192.168.1.55", RemoteControlServer.resolveLanIpv4FromInterfaceSnapshots(wlanAfterSecondary))
+
+        // RemoteLiveViewCard URL normalization always forces http://
+        assertEquals("http://192.168.1.55:8080/?key=abc", com.zerolag.livestudio.ui.components.ensureHttpRemoteUrl("192.168.1.55:8080/?key=abc"))
+        assertEquals("http://192.168.1.55:8080/?key=abc", com.zerolag.livestudio.ui.components.ensureHttpRemoteUrl("https://192.168.1.55:8080/?key=abc"))
+        assertEquals("http://192.168.1.55:8080/?key=abc", com.zerolag.livestudio.ui.components.ensureHttpRemoteUrl("HTTP://192.168.1.55:8080/?key=abc"))
+        assertNull(com.zerolag.livestudio.ui.components.ensureHttpRemoteUrl("   "))
     }
 }

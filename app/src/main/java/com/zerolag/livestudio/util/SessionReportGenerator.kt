@@ -970,7 +970,7 @@ object SessionReportGenerator {
             else -> null
         }
         val modeSummaryText = buildString {
-            append(if (resolvedMode == CanvasMode.VERTICAL) "Vertical (Beta)" else "Landscape")
+            append(resolvedMode.remoteLabel)
             if (dimsLabel != null) {
                 append(" ").append(dimsLabel)
             }

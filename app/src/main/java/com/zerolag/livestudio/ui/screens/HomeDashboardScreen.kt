@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.HourglassTop
@@ -463,16 +464,33 @@ fun HomeDashboardScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    StudioToolCard(
-                        title = "Audio Mixer",
-                        subtitle = "Mic & game audio levels",
-                        icon = Icons.Rounded.GraphicEq,
-                        color = colors.primary,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("home_audio_mixer_card"),
-                        onClick = { onNavigate("audio") }
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        StudioToolCard(
+                            title = "Audio Mixer",
+                            subtitle = "Mic & game audio levels",
+                            icon = Icons.Rounded.GraphicEq,
+                            color = colors.primary,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("home_audio_mixer_card"),
+                            onClick = { onNavigate("audio") }
+                        )
+
+                        StudioToolCard(
+                            title = "PNGTuber",
+                            subtitle = "Voice-reactive avatar",
+                            icon = Icons.Rounded.Face,
+                            color = colors.secondary,
+                            badgeText = "BETA",
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("home_pngtuber_card"),
+                            onClick = { onNavigate("pngtuber") }
+                        )
+                    }
                 }
 
                 // RTMP Destination Summary Card
@@ -557,6 +575,7 @@ fun StudioToolCard(
     icon: ImageVector,
     color: Color,
     modifier: Modifier = Modifier,
+    badgeText: String? = null,
     onClick: () -> Unit
 ) {
     val colors = KuTheme.colors
@@ -579,14 +598,38 @@ fun StudioToolCard(
                 .fillMaxWidth()
                 .padding(16.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(color.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
             ) {
-                Icon(imageVector = icon, contentDescription = title, tint = color, modifier = Modifier.size(22.dp))
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(color.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(imageVector = icon, contentDescription = title, tint = color, modifier = Modifier.size(22.dp))
+                }
+                if (!badgeText.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(colors.accentSoft)
+                            .border(1.dp, colors.primary.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                            .testTag("studio_tool_card_badge_${title.lowercase()}")
+                    ) {
+                        Text(
+                            text = badgeText,
+                            color = colors.primary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.5.sp
+                        )
+                    }
+                }
             }
             Spacer(modifier = Modifier.height(12.dp))
             Text(

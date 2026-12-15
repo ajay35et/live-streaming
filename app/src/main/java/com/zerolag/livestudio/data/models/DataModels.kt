@@ -14,7 +14,8 @@ enum class SourceType {
     BACKGROUND,
     VIDEO,
     GIF,
-    BROWSER
+    BROWSER,
+    PNGTUBER
 }
 
 enum class CameraShape {
@@ -110,10 +111,10 @@ enum class CanvasMode(
     ),
     VERTICAL(
         id = "VERTICAL",
-        displayLabel = "Short Live Vertical (9:16) (Beta)",
-        shortToggleLabel = "Short (Beta)",
-        badgeLabel = "Short Vertical 9:16 (Beta)",
-        remoteLabel = "Vertical (Beta)"
+        displayLabel = "Short Live Vertical (9:16)",
+        shortToggleLabel = "Short",
+        badgeLabel = "Short Vertical 9:16",
+        remoteLabel = "Vertical"
     );
 
     companion object {

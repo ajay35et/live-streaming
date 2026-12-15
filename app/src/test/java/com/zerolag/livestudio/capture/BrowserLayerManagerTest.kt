@@ -54,8 +54,9 @@ class BrowserLayerManagerTest {
     }
 
     @Test
-    fun `SourceType BROWSER is appended at the very end and converters round trip cleanly`() {
-        assertEquals(SourceType.BROWSER, SourceType.entries.last())
+    fun `SourceType PNGTUBER is appended at the very end and BROWSER converters round trip cleanly`() {
+        assertEquals(SourceType.PNGTUBER, SourceType.entries.last())
+        assertTrue(SourceType.BROWSER in SourceType.entries)
         val conv = SourceTypeConverters()
         assertEquals("BROWSER", conv.fromSourceType(SourceType.BROWSER))
         assertEquals(SourceType.BROWSER, conv.toSourceType("BROWSER"))

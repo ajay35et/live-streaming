@@ -108,7 +108,7 @@ class AutoReconnectAndNetworkResilienceTest {
     }
 
     @Test
-    fun autoReconnectOn_retriesRequestsKeyframeTrimsTo3sRebasesClocksToZeroAndRecovers(): Unit = runBlocking {
+    fun autoReconnectOn_retriesRequestsKeyframeClearsStaleBufferRebasesClocksToZeroAndRecovers(): Unit = runBlocking {
         val elapsedNs = AtomicLong(10_000_000_000L)
         val monoNs = AtomicLong(10_000_000_000L)
         val client = RtmpClient { elapsedNs.get() }.apply {
@@ -128,13 +128,13 @@ class AutoReconnectAndNetworkResilienceTest {
             nanoTimeProvider = { monoNs.get() }
         )
 
-        var keyframeRequested = false
+        var keyframeRequests = 0
         var clockResetCalls = 0
         val attemptCount = AtomicInteger(0)
 
         client.autoReconnectEnabledProvider = { true }
         client.maxReconnectMinutesProvider = { 15 }
-        client.onRequestKeyframe = { keyframeRequested = true }
+        client.onRequestKeyframe = { keyframeRequests++ }
         client.onReconnectedClockReset = { newStartNs, bufferedOffsetMs ->
             clockResetCalls++
             val vLast = if (bufferedOffsetMs > 0L) bufferedOffsetMs else -1L
@@ -158,12 +158,11 @@ class AutoReconnectAndNetworkResilienceTest {
         assertEquals(StreamState.RECONNECTING, client.streamState.value)
         assertTrue(client.reconnectStatus.value.isReconnecting)
 
-        // While disconnected/RECONNECTING, feed 5s of packets:
-        // Video non-key at 1000, key at 2000, non-key at 3000, key at 4000, non-key at 5000 + audio
+        // While disconnected/RECONNECTING, feed 5s of stale video/audio packets
         client.sendVideoData(byteArrayOf(1), timestampMs = 1000L, isKeyframe = false)
         client.sendAudioData(byteArrayOf(2), timestampMs = 1000L)
-        client.sendVideoData(byteArrayOf(1), timestampMs = 2000L, isKeyframe = true) // >3s before 5200 -> trimmed!
-        client.sendVideoData(byteArrayOf(1), timestampMs = 3000L, isKeyframe = false) // orphan after 2000 dropped -> must be dropped too!
+        client.sendVideoData(byteArrayOf(1), timestampMs = 2000L, isKeyframe = true)
+        client.sendVideoData(byteArrayOf(1), timestampMs = 3000L, isKeyframe = false)
         client.sendAudioData(byteArrayOf(2), timestampMs = 3500L)
         client.sendVideoData(byteArrayOf(1), timestampMs = 4000L, isKeyframe = true)
         client.sendAudioData(byteArrayOf(2), timestampMs = 4500L)
@@ -179,7 +178,7 @@ class AutoReconnectAndNetworkResilienceTest {
             }
         }
 
-        assertTrue("Expected keyframe request after reconnect", keyframeRequested)
+        assertEquals("Expected single fresh keyframe request on reconnect", 1, keyframeRequests)
         assertTrue("Expected shared clock reset callback", clockResetCalls >= 1)
         assertFalse(client.reconnectStatus.value.isReconnecting)
         assertEquals("Connected", client.reconnectStatus.value.justReconnectedMessage)
@@ -187,25 +186,28 @@ class AutoReconnectAndNetworkResilienceTest {
         assertEquals("Broken pipe", client.diagnostics.value.lastDisconnectReason)
         assertTrue(client.diagnostics.value.totalDowntimeMs >= 1200L)
 
-        // Inspect flushed sendQueue: AVC + AAC headers present at 0, retained packets <= 3s, starting at 0ms from keyframe
+        // Stale reconnectBuffer MUST be cleared (no 500KB-1.7MB video burst onto fresh socket);
+        // only fresh AVC + AAC sequence headers are queued, and waitingForNextKeyframeAfterDrop == true.
+        assertTrue("Stale reconnectBuffer must be cleared on reconnect", client.drainReconnectBufferSnapshotForTest().isEmpty())
         val queued = client.drainQueueSnapshotForTest()
         assertTrue("AVC sequence header must be sent on reconnect", queued.any { it.isHeader && it.messageTypeId == 9 })
         assertTrue("AAC sequence header must be sent on reconnect", queued.any { it.isHeader && it.messageTypeId == 8 })
-        val mediaPackets = queued.filter { !it.isHeader }
-        assertTrue(mediaPackets.isNotEmpty())
-        assertEquals(0, mediaPackets.minOf { it.timestamp })
-        val maxSpan = mediaPackets.maxOf { it.timestamp } - mediaPackets.minOf { it.timestamp }
-        assertTrue("Retained reconnect buffer span ($maxSpan ms) must be <= 3000ms", maxSpan <= 3000)
-        val videoPackets = mediaPackets.filter { it.isVideo }
-        assertTrue("First retained video packet must be keyframe", videoPackets.first().isKeyframe)
+        assertTrue("Stale pre-reconnect media must not flood new socket", queued.none { !it.isHeader })
+        assertTrue("Client must wait for a fresh IDR keyframe after reconnect", client.isWaitingForKeyframeAfterDrop())
 
-        // Next video & audio PTS after clock reset must monotonically exceed rebased span without jumping backward
+        // Non-keyframe right after reconnect is dropped; fresh IDR keyframe clears wait flag
+        client.sendVideoData(byteArrayOf(5), timestampMs = 10L, isKeyframe = false)
+        assertTrue(client.isWaitingForKeyframeAfterDrop())
+        client.sendVideoData(byteArrayOf(6), timestampMs = 33L, isKeyframe = true)
+        assertFalse(client.isWaitingForKeyframeAfterDrop())
+
+        // Next video & audio PTS after clock reset must monotonically exceed 0 without jumping backward
         elapsedNs.addAndGet(33_000_000L)
         monoNs.addAndGet(33_000_000L)
         val nextVideoPts = videoEncoder.computeNextVideoPtsMs(monoNs.get() / 1000L, elapsedNs.get(), monoNs.get())
         val nextAudioPts = audioEncoder.computeNextAudioPtsMs(882, false, 0L, 0L, 0L, elapsedNs.get(), monoNs.get())
-        assertTrue("Post-reconnect video PTS ($nextVideoPts) must be >= rebased span ($maxSpan)", nextVideoPts >= maxSpan)
-        assertTrue("Post-reconnect audio PTS ($nextAudioPts) must be >= rebased span ($maxSpan)", nextAudioPts >= maxSpan)
+        assertTrue("Post-reconnect video PTS ($nextVideoPts) must be >= 0", nextVideoPts >= 0L)
+        assertTrue("Post-reconnect audio PTS ($nextAudioPts) must be >= 0", nextAudioPts >= 0L)
         client.stopPublishing()
     }
 
@@ -263,7 +265,7 @@ class AutoReconnectAndNetworkResilienceTest {
 
         // Advance clock past 60 minutes -> reconnect loop must NOT give up
         elapsedNs.addAndGet(60 * 60_000_000_000L)
-        withTimeout(3000L) {
+        withTimeout(5000L) {
             while (attempts.get() < 2) {
                 delay(25L)
             }

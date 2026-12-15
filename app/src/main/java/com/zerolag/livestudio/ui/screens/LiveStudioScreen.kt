@@ -72,6 +72,8 @@ import com.example.ui.theme.KuWarningOrange
 import com.zerolag.livestudio.capture.BrowserLayerManager
 import com.zerolag.livestudio.data.models.CameraShape
 import com.zerolag.livestudio.data.models.CanvasMode
+import com.zerolag.livestudio.data.models.PngTuberLayerConfig
+import com.zerolag.livestudio.data.models.PngTuberProfile
 import com.zerolag.livestudio.data.models.ReconnectStatus
 import com.zerolag.livestudio.data.models.SceneEntity
 import com.zerolag.livestudio.data.models.ScreenLookSettings
@@ -80,15 +82,20 @@ import com.zerolag.livestudio.data.models.SourceEntity
 import com.zerolag.livestudio.data.models.SourceType
 import com.zerolag.livestudio.data.models.StreamProfileEntity
 import com.zerolag.livestudio.data.models.StreamState
+import com.zerolag.livestudio.data.repository.PngTuberRepository
 import com.zerolag.livestudio.studio.compositor.StudioCanvasCompositor
 import com.zerolag.livestudio.streaming.engine.RtmpStreamEngine
 import com.zerolag.livestudio.ui.components.BottomNavBar
 import com.zerolag.livestudio.ui.components.LiveStudioSkeleton
+import com.zerolag.livestudio.ui.components.PngTuberInspectorControls
+import com.zerolag.livestudio.ui.components.PngTuberProfilePickerDialog
 import com.zerolag.livestudio.ui.components.kuBottomBarInsets
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
 import com.zerolag.livestudio.ui.components.kuTopBarInsets
 import com.zerolag.livestudio.util.MediaStorageUtil
 import com.zerolag.livestudio.util.formatUptimeSeconds
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import kotlin.math.roundToInt
@@ -201,6 +208,9 @@ fun LiveStudioScreen(
     )
     val maxVideoLayers = remember(safeVideoMode) { if (safeVideoMode) 1 else 2 }
     val networkPolicyNotice by engine.networkPolicyNotice.collectAsStateWithLifecycle()
+    val pngTuberRepository = remember(context) { PngTuberRepository.getInstance(context) }
+    val pngTuberProfiles by pngTuberRepository.profiles.collectAsStateWithLifecycle()
+    val liveMicLevel by engine.micLevel.collectAsStateWithLifecycle()
     val coroutineScope = rememberCoroutineScope()
 
     val currentScene = remember(scenes, selectedSceneId) { scenes.find { it.id == selectedSceneId } }
@@ -209,6 +219,8 @@ fun LiveStudioScreen(
     var showClearConfirmDialog by remember { mutableStateOf(false) }
     var showAddSourceSheet by remember { mutableStateOf(false) }
     var showAddBrowserDialog by remember { mutableStateOf(false) }
+    var showPngTuberPickerDialog by remember { mutableStateOf(false) }
+    var switchPngTuberProfileTarget by remember { mutableStateOf<SourceEntity?>(null) }
 
     var draftTransform by remember { mutableStateOf<LayerDraft?>(null) }
     var isAspectLocked by remember { mutableStateOf(true) }
@@ -450,6 +462,7 @@ fun LiveStudioScreen(
                     engine.gifPlayerManager.pauseAll()
                     engine.browserLayerManager.pauseAll()
                     engine.stopCameraCapture()
+                    engine.stopMicPreviewMonitor()
                 }
             }
         }
@@ -462,6 +475,7 @@ fun LiveStudioScreen(
                 engine.gifPlayerManager.pauseAll()
                 engine.browserLayerManager.pauseAll()
                 engine.stopCameraCapture()
+                engine.stopMicPreviewMonitor()
             }
         }
     }
@@ -489,8 +503,8 @@ fun LiveStudioScreen(
         }
     }
 
-    // Preload image sources into compositor cache
-    LaunchedEffect(sources) {
+    // Preload image & PNGTuber sources into compositor cache
+    LaunchedEffect(sources, pngTuberProfiles) {
         sources.filter { it.sourceType == SourceType.IMAGE }.forEach { imgSource ->
             try {
                 val path = JSONObject(imgSource.configJson).optString("imageUri", "")
@@ -498,6 +512,11 @@ fun LiveStudioScreen(
                     compositor.preloadImage(path)
                 }
             } catch (_: Exception) {}
+        }
+        sources.filter { it.sourceType == SourceType.PNGTUBER }.forEach { pngSource ->
+            val cfg = PngTuberLayerConfig.fromJson(pngSource.configJson)
+            val profile = pngTuberRepository.getProfileByIdFast(cfg.profileId)
+            compositor.preloadPngTuberProfile(profile)
         }
 
         // Reset draftTransform once Room updates arrive to avoid UI flicker
@@ -514,7 +533,62 @@ fun LiveStudioScreen(
         }
     }
 
+    // PNGTuber Studio preview animation tick & idle mic preview monitor
+    val hasVisiblePngTuber = remember(sources) {
+        sources.any { it.sourceType == SourceType.PNGTUBER && it.isVisible }
+    }
+    LaunchedEffect(hasVisiblePngTuber, isStudioVisible, streamState, goLiveRequested, isStreamPaused) {
+        if (hasVisiblePngTuber && isStudioVisible) {
+            if (!engine.isActiveOrStartingSession()) {
+                engine.startMicPreviewMonitor()
+            }
+            while (isActive) {
+                compositor.notifyPreviewFrameTick()
+                delay(33L)
+            }
+        } else if (!engine.isActiveOrStartingSession()) {
+            engine.stopMicPreviewMonitor()
+        }
+    }
+
     // Dialogs
+    if (showPngTuberPickerDialog) {
+        PngTuberProfilePickerDialog(
+            profiles = pngTuberProfiles,
+            title = "Choose PNGTuber Profile",
+            onSelectProfile = { profile ->
+                showPngTuberPickerDialog = false
+                compositor.preloadPngTuberProfile(profile)
+                val configJson = PngTuberLayerConfig(
+                    profileId = profile.id,
+                    profileName = profile.name
+                ).toJsonString()
+                onAddSource(SourceType.PNGTUBER, profile.name, configJson)
+            },
+            onCreateNewClick = { onNavigate("pngtuber") },
+            onDismiss = { showPngTuberPickerDialog = false }
+        )
+    }
+
+    switchPngTuberProfileTarget?.let { targetLayer ->
+        val existingCfg = PngTuberLayerConfig.fromJson(targetLayer.configJson)
+        PngTuberProfilePickerDialog(
+            profiles = pngTuberProfiles,
+            selectedProfileId = existingCfg.profileId,
+            title = "Switch PNGTuber Profile",
+            onSelectProfile = { profile ->
+                switchPngTuberProfileTarget = null
+                compositor.preloadPngTuberProfile(profile)
+                val nextCfg = existingCfg.copy(
+                    profileId = profile.id,
+                    profileName = profile.name
+                ).toJsonString()
+                onUpdateSourceConfig(targetLayer.id, nextCfg)
+            },
+            onCreateNewClick = { onNavigate("pngtuber") },
+            onDismiss = { switchPngTuberProfileTarget = null }
+        )
+    }
     if (showClearConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showClearConfirmDialog = false },
@@ -777,6 +851,22 @@ fun LiveStudioScreen(
                         } else {
                             showAddBrowserDialog = true
                         }
+                    }
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // 8. PNGTuber (Voice-reactive Avatar)
+                SourceOptionItem(
+                    title = "PNGTuber",
+                    description = "Voice-reactive avatar that talks & blinks with your mic",
+                    icon = Icons.Default.Face,
+                    accentColor = colors.secondary,
+                    isAdded = false,
+                    modifier = Modifier.testTag("add_layer_option_pngtuber"),
+                    onClick = {
+                        showAddSourceSheet = false
+                        showPngTuberPickerDialog = true
                     }
                 )
 
@@ -1672,6 +1762,9 @@ fun LiveStudioScreen(
                             browserStatus = browserStatus,
                             browserStats = browserStats,
                             streamTargetFps = selectedProfile?.fps ?: BrowserLayerManager.DEFAULT_STREAM_FPS,
+                            pngTuberProfiles = pngTuberProfiles,
+                            liveMicLevel = liveMicLevel,
+                            onSwitchPngTuberProfile = { switchPngTuberProfileTarget = selectedSource },
                             onReloadBrowser = { engine.browserLayerManager.reloadLayer(selectedSource.id) },
                             onRequestOverlayPermission = {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -1952,6 +2045,7 @@ fun LiveStudioScreen(
                                                             SourceType.GIF -> Icons.Default.Animation
                                                             SourceType.TEXT -> Icons.Default.TextFields
                                                             SourceType.BROWSER -> Icons.Default.Language
+                                                            SourceType.PNGTUBER -> Icons.Default.Face
                                                             else -> Icons.Default.Layers
                                                         }
                                                     },
@@ -2110,6 +2204,9 @@ fun LayerControlPanel(
     browserStatus: StudioCanvasCompositor.BrowserLayerStatus? = null,
     browserStats: BrowserLayerManager.BrowserLayerStats? = null,
     streamTargetFps: Int = BrowserLayerManager.DEFAULT_STREAM_FPS,
+    pngTuberProfiles: List<PngTuberProfile> = emptyList(),
+    liveMicLevel: Float = 0f,
+    onSwitchPngTuberProfile: () -> Unit = {},
     onReloadBrowser: () -> Unit = {},
     onRequestOverlayPermission: () -> Unit = {},
     onToggleAspectLock: () -> Unit,
@@ -2157,6 +2254,7 @@ fun LayerControlPanel(
                             SourceType.GIF -> Icons.Default.Animation
                             SourceType.TEXT -> Icons.Default.TextFields
                             SourceType.BROWSER -> Icons.Default.Language
+                            SourceType.PNGTUBER -> Icons.Default.Face
                             else -> Icons.Default.Layers
                         },
                         contentDescription = null,
@@ -3007,6 +3105,22 @@ fun LayerControlPanel(
                     color = colors.textMuted,
                     fontSize = 10.sp
                 )
+            } else if (source.sourceType == SourceType.PNGTUBER) {
+                val pngCfg = remember(source.configJson) {
+                    PngTuberLayerConfig.fromJson(source.configJson)
+                }
+                val resolvedProfileName = remember(pngTuberProfiles, pngCfg.profileId, pngCfg.profileName) {
+                    pngTuberProfiles.firstOrNull { it.id == pngCfg.profileId }?.name ?: pngCfg.profileName
+                }
+                PngTuberInspectorControls(
+                    config = pngCfg,
+                    liveMicLevel = liveMicLevel,
+                    activeProfileName = resolvedProfileName,
+                    onUpdateConfig = { nextCfg ->
+                        onUpdateConfig(nextCfg.toJsonString())
+                    },
+                    onSwitchProfileClick = onSwitchPngTuberProfile
+                )
             }
 
             // Size (10% - 300%, 5% step buttons), Opacity & Rotation Sliders
@@ -3553,11 +3667,12 @@ fun SourceOptionItem(
     icon: ImageVector,
     accentColor: Color,
     isAdded: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val colors = KuTheme.colors
     Card(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .border(1.dp, colors.border, RoundedCornerShape(14.dp))

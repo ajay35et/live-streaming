@@ -167,7 +167,7 @@ class StreamStabilityReconnectAndPauseTest {
     }
 
     @Test
-    fun keyframeWaitWatchdog_requestsEvery1s_andForcesReconnectAt4s() {
+    fun keyframeWaitWatchdog_requestsEvery1s_forcesReconnectAt6s_andSuppressesDuringReconnectConfirm() {
         var fakeClockMs = 5_000L
         val client = RtmpClient(elapsedRealtimeNanosProvider = { fakeClockMs * 1_000_000L })
         client.connectAttemptOverrideForTest = { _, _, _ -> true }
@@ -180,15 +180,23 @@ class StreamStabilityReconnectAndPauseTest {
         client.enqueueOutgoingPacket(RtmpClient.OutgoingPacket(6, 9, 1, ByteArray(100), timestamp = 2700, isKeyframe = false, isVideo = true))
         assertTrue(client.isWaitingForKeyframeAfterDrop())
 
-        // Tick at t=5000, 6000, 7000 -> requests keyframe every 1s without disconnecting
+        // While awaitingReconnectConfirm == true, Keyframe timeout must be suppressed even past 6s
+        val awaitingField = RtmpClient::class.java.getDeclaredField("awaitingReconnectConfirm").apply { isAccessible = true }
+        awaitingField.setBoolean(client, true)
+        fakeClockMs += 7_000L
+        assertEquals(RtmpClient.WatchdogAction.NONE, client.evaluateStatsWatchdogsTick(fakeClockMs, qSize = 1))
+        assertEquals(StreamState.LIVE, client.streamState.value)
+        awaitingField.setBoolean(client, false)
+
+        // Now after confirm ends, tick every 1s -> requests keyframe and does NOT trigger at 4s (timeout is 6s)
         assertEquals(RtmpClient.WatchdogAction.NONE, client.evaluateStatsWatchdogsTick(fakeClockMs, qSize = 1))
         fakeClockMs += 1_000L
         assertEquals(RtmpClient.WatchdogAction.NONE, client.evaluateStatsWatchdogsTick(fakeClockMs, qSize = 1))
-        fakeClockMs += 1_000L
+        fakeClockMs += 3_000L
         assertEquals(RtmpClient.WatchdogAction.NONE, client.evaluateStatsWatchdogsTick(fakeClockMs, qSize = 1))
         assertTrue(keyframeRequests.get() >= 3)
 
-        // At +4s total wait -> forces reconnect with Keyframe timeout
+        // At +6s total wait -> forces reconnect with Keyframe timeout
         fakeClockMs += 2_000L
         val action = client.evaluateStatsWatchdogsTick(fakeClockMs, qSize = 1)
         assertEquals(RtmpClient.WatchdogAction.RECONNECT_KEYFRAME_TIMEOUT, action)
@@ -715,11 +723,13 @@ class StreamStabilityReconnectAndPauseTest {
     }
 
     @Test
-    fun reconnectMinConfirmBytes_usesGreaterOf50PercentBitrateOver3sOr300Kb() {
+    fun reconnectMinConfirmBytes_usesGreaterOf50PercentBitrateOver3sOr120Kb() {
         val client = RtmpClient()
-        // Low bitrate (1000 kbps): 50% over 3s = 187,500 B < 300 KB -> must return 300 KB floor
-        assertEquals(300L * 1024L, client.computeReconnectMinConfirmBytes(1000))
-        // High bitrate (6000 kbps): 50% over 3s = 1,125,000 B > 300 KB -> must return 1,125,000 B
+        // Very low bitrate (500 kbps): 50% = 250 kbps over 3s = 93,750 B < 120 KB -> must return 120 KB floor
+        assertEquals(120L * 1024L, client.computeReconnectMinConfirmBytes(500))
+        // Low bitrate (1000 kbps): 50% = 500 kbps over 3s = 187,500 B > 120 KB -> must return 187,500 B
+        assertEquals(187_500L, client.computeReconnectMinConfirmBytes(1000))
+        // High bitrate (6000 kbps): 50% = 3000 kbps over 3s = 1,125,000 B > 120 KB -> must return 1,125,000 B
         assertEquals(1_125_000L, client.computeReconnectMinConfirmBytes(6000))
     }
 
@@ -877,5 +887,132 @@ class StreamStabilityReconnectAndPauseTest {
         assertEquals(1, encoder.keyframeRequestCountForTest.get())
 
         engine.rtmpClient.stopPublishing()
+    }
+
+    @Test
+    fun reconnectSocketTeardown_setsSoLingerZeroClosesAndEnforces1500msSessionReleaseGap() = runBlocking {
+        val client = RtmpClient()
+        var lingerEnabled: Boolean? = null
+        var lingerTimeout: Int? = null
+        var socketClosed = false
+        val fakeSocket = object : java.net.Socket() {
+            override fun setSoLinger(on: Boolean, linger: Int) {
+                lingerEnabled = on
+                lingerTimeout = linger
+            }
+
+            override fun close() {
+                socketClosed = true
+            }
+        }
+        val socketField = RtmpClient::class.java.getDeclaredField("socket").apply { isAccessible = true }
+        socketField.set(client, fakeSocket)
+
+        val startMs = System.currentTimeMillis()
+        client.ensureReconnectSocketClosedAndCooldown(isReconnect = true)
+        val elapsedMs = System.currentTimeMillis() - startMs
+
+        assertEquals(true, lingerEnabled)
+        assertEquals(0, lingerTimeout)
+        assertTrue("Old socket must be closed cleanly before reconnect", socketClosed)
+        assertNull(socketField.get(client))
+        assertTrue("Expected >= 1450ms session release cooldown after dead socket close, got ${elapsedMs}ms", elapsedMs >= 1450L)
+    }
+
+    @Test
+    fun reconnectSafeBitrate_lowersTo50PercentBeforeKeyframe_holds5sAfterConfirm_andRamps15PercentEvery3sWhenHealthy() = runBlocking {
+        var fakeClockMs = 10_000L
+        val engine = RtmpStreamEngine.getInstance(context)
+        val client = RtmpClient(elapsedRealtimeNanosProvider = { fakeClockMs * 1_000_000L })
+        val encoder = VideoEncoder(
+            width = 1920,
+            height = 1080,
+            fps = 60,
+            bitrateKbps = 10_500,
+            rtmpClient = client,
+            elapsedRealtimeNanosProvider = { fakeClockMs * 1_000_000L },
+            nanoTimeProvider = { fakeClockMs * 1_000_000L }
+        )
+        engine.setVideoEncoderForTest(encoder)
+
+        val eventOrder = mutableListOf<String>()
+        client.onBitrateAdjusted = { kbps ->
+            eventOrder.add("BITRATE:$kbps")
+            engine.applyAdjustedVideoBitrate(kbps)
+        }
+        client.onRequestKeyframe = {
+            eventOrder.add("KEYFRAME:${encoder.getCurrentBitrateKbps()}")
+            encoder.requestKeyFrame()
+        }
+
+        // Verify 50% clamp floor at 2500 kbps for 4000 kbps, and 5250 kbps for 10500 kbps
+        assertEquals(2500, client.computeReconnectSafeBitrateKbps(4000))
+        assertEquals(5250, client.computeReconnectSafeBitrateKbps(10_500))
+
+        client.setTargetBitrateKbps(videoBitrateKbps = 10_500, audioBitrateKbps = 128)
+        client.connectAttemptOverrideForTest = { _, _, _ -> true }
+        client.markPublishedForTest()
+        client.jitterMillisProvider = { 0L }
+
+        client.onConnectionLost("Socket write error")
+        fakeClockMs += 1_100L
+        withTimeout(3_000L) {
+            while (client.streamState.value != StreamState.LIVE) {
+                delay(20L)
+            }
+        }
+
+        // Bitrate MUST drop to 5250 kbps BEFORE requesting the reconnect keyframe
+        val bitrateIdx = eventOrder.indexOf("BITRATE:5250")
+        val keyframeIdx = eventOrder.indexOfFirst { it.startsWith("KEYFRAME:") }
+        assertTrue("Expected BITRATE:5250 before KEYFRAME in $eventOrder", bitrateIdx in 0 until keyframeIdx)
+        assertEquals("KEYFRAME:5250", eventOrder[keyframeIdx])
+        assertEquals(5250, client.getCurrentBitrateSettingKbps())
+        assertEquals(5250, encoder.getCurrentBitrateKbps())
+
+        // While awaitingReconnectConfirm is true, sendVideoData & sendAudioData must still flow to sendQueue (not reconnectBuffer)
+        val awaitingField = RtmpClient::class.java.getDeclaredField("awaitingReconnectConfirm").apply { isAccessible = true }
+        awaitingField.setBoolean(client, true)
+        client.sendAvcHeader(byteArrayOf(0x67, 0x42, 0x00, 0x1E), byteArrayOf(0x68, 0xCE.toByte()))
+        client.sendAacHeader(44100, 2)
+        val isSenderRunningField = RtmpClient::class.java.getDeclaredField("isSenderRunning").apply { isAccessible = true }
+        isSenderRunningField.setBoolean(client, true)
+        client.sendVideoData(byteArrayOf(1, 2, 3), timestampMs = 33L, isKeyframe = true)
+        client.sendAudioData(byteArrayOf(4, 5), timestampMs = 33L)
+        assertTrue("Packets during awaitingReconnectConfirm must go to sendQueue", client.drainQueueSnapshotForTest().any { !it.isHeader })
+        assertTrue("Packets during awaitingReconnectConfirm must not get trapped in reconnectBuffer", client.drainReconnectBufferSnapshotForTest().isEmpty())
+        // During awaitingReconnectConfirm, bitrate stays at 5250
+        assertEquals(5250, client.evaluateAbrOnStatsTick(queueSpanMs = 0L, qSize = 0, nowMs = fakeClockMs + 6_000L))
+        awaitingField.setBoolean(client, false)
+        isSenderRunningField.setBoolean(client, false)
+
+        // Hold 5250 kbps for first 5s after lastReconnectConfirmedAtMs
+        val confirmedAtField = RtmpClient::class.java.getDeclaredField("lastReconnectConfirmedAtMs").apply { isAccessible = true }
+        val confirmMs = confirmedAtField.getLong(client)
+        assertTrue(confirmMs > 0L)
+        assertEquals(5250, client.evaluateAbrOnStatsTick(queueSpanMs = 0L, qSize = 0, nowMs = confirmMs + 2_000L))
+        assertEquals(5250, client.evaluateAbrOnStatsTick(queueSpanMs = 0L, qSize = 0, nowMs = confirmMs + 4_999L))
+
+        // Unhealthy queue (qSize >= 15) blocks ramp-up after 5s
+        assertTrue(client.evaluateAbrOnStatsTick(queueSpanMs = 0L, qSize = 15, nowMs = confirmMs + 5_000L) <= 5250)
+
+        // Healthy queue (qSize < 15) after 3s cooldown ramps +15% every 3s up to 10500
+        var t = confirmMs + 8_000L
+        val step1 = client.evaluateAbrOnStatsTick(queueSpanMs = 0L, qSize = 4, nowMs = t)
+        assertEquals(6038, step1) // 5250 * 1.15
+        // Within 3s -> holds
+        assertEquals(6038, client.evaluateAbrOnStatsTick(queueSpanMs = 0L, qSize = 4, nowMs = t + 2_000L))
+        t += 3_000L
+        val step2 = client.evaluateAbrOnStatsTick(queueSpanMs = 0L, qSize = 2, nowMs = t)
+        assertEquals(6944, step2) // 6038 * 1.15
+        repeat(4) {
+            t += 3_000L
+            client.evaluateAbrOnStatsTick(queueSpanMs = 0L, qSize = 0, nowMs = t)
+        }
+        assertEquals(10_500, client.getCurrentBitrateSettingKbps())
+        assertEquals(10_500, encoder.getCurrentBitrateKbps())
+        assertFalse(client.isReconnectBitrateRecoveryActive())
+
+        client.stopPublishing()
     }
 }
