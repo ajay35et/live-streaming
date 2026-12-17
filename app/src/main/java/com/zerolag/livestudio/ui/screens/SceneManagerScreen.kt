@@ -38,6 +38,7 @@ import com.example.ui.theme.KuTheme
 import com.zerolag.livestudio.data.models.CanvasMode
 import com.zerolag.livestudio.data.models.SceneEntity
 import com.zerolag.livestudio.data.models.SourceEntity
+import com.zerolag.livestudio.ui.components.FreshScreenHeader
 import com.zerolag.livestudio.ui.components.KuGradientIconTile
 import com.zerolag.livestudio.ui.components.kuAccentCard
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
@@ -63,43 +64,81 @@ fun SceneManagerScreen(
     var renameTargetScene by remember { mutableStateOf<SceneEntity?>(null) }
     var renameSceneText by remember { mutableStateOf("") }
 
+    val isFresh = KuTheme.isFresh
+
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = "Scene Manager",
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = activeCanvasMode.displayLabel,
-                            color = colors.textMuted,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+            if (isFresh) {
+                FreshScreenHeader(
+                    title = "Scene Manager",
+                    onBack = onBack,
+                    titleContent = {
+                        Column {
+                            Text(
+                                text = "Scene Manager",
+                                color = Color.White,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 20.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = activeCanvasMode.displayLabel,
+                                color = Color.White.copy(alpha = 0.80f),
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = { showCreateDialog = true },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("add_scene_button")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "Add Scene", tint = Color.White)
+                        }
                     }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = { showCreateDialog = true },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("add_scene_button")
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Add Scene", tint = colors.primary)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
-                windowInsets = kuTopBarInsets()
-            )
+                )
+            } else {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text(
+                                text = "Scene Manager",
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = activeCanvasMode.displayLabel,
+                                color = colors.textMuted,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = { showCreateDialog = true },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("add_scene_button")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "Add Scene", tint = colors.primary)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
+                    windowInsets = kuTopBarInsets()
+                )
+            }
         },
         containerColor = colors.background,
         contentWindowInsets = kuSafeScreenInsets(),
@@ -146,7 +185,7 @@ fun SceneManagerScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.weight(1f)
                             ) {
-                                if (isColorful) {
+                                if (isColorful || isFresh) {
                                     KuGradientIconTile(
                                         icon = Icons.Rounded.Layers,
                                         contentDescription = null,
@@ -174,12 +213,12 @@ fun SceneManagerScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(if (isFresh) 999.dp else 8.dp))
                                         .then(
-                                            if (isColorful) {
-                                                Modifier.background(Brush.horizontalGradient(listOf(KuCtaPurple, KuCtaPink)))
-                                            } else {
-                                                Modifier.background(colors.primary)
+                                            when {
+                                                isFresh -> Modifier.background(colors.freshPurple)
+                                                isColorful -> Modifier.background(Brush.horizontalGradient(listOf(KuCtaPurple, KuCtaPink)))
+                                                else -> Modifier.background(colors.primary)
                                             }
                                         )
                                         .padding(horizontal = 8.dp, vertical = 4.dp)
@@ -353,18 +392,23 @@ fun SourceManagerScreen(
     onBack: () -> Unit
 ) {
     val colors = KuTheme.colors
+    val isFresh = KuTheme.isFresh
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Layer & Source Manager", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
-                windowInsets = kuTopBarInsets()
-            )
+            if (isFresh) {
+                FreshScreenHeader(title = "Layer & Source Manager", onBack = onBack)
+            } else {
+                TopAppBar(
+                    title = { Text("Layer & Source Manager", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
+                    windowInsets = kuTopBarInsets()
+                )
+            }
         },
         containerColor = colors.background,
         contentWindowInsets = kuSafeScreenInsets(),
@@ -382,13 +426,21 @@ fun SourceManagerScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .kuAccentCard(KuAccent.CYAN_BLUE, cornerRadius = 14.dp, selected = source.isVisible && isColorful)
+                            .kuAccentCard(KuAccent.CYAN_BLUE, cornerRadius = 14.dp, selected = source.isVisible && (isColorful || isFresh))
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.DragHandle, contentDescription = "Reorder", tint = if (isColorful) KuAccent.CYAN_BLUE.start else colors.textMuted)
+                            Icon(
+                                Icons.Rounded.DragHandle,
+                                contentDescription = "Reorder",
+                                tint = when {
+                                    isFresh -> colors.freshBlue
+                                    isColorful -> KuAccent.CYAN_BLUE.start
+                                    else -> colors.textMuted
+                                }
+                            )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text(text = source.sourceName, color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)

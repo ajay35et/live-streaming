@@ -178,13 +178,18 @@ fun BackupExportCard(
         }
     }
 
+    val isFresh = KuTheme.isFresh
+    val cardCorner = if (isFresh) 20.dp else 16.dp
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .kuColorfulBorder(KuAccent.AMBER_GOLD, cornerRadius = 16.dp)
+            .then(
+                if (isFresh) Modifier.freshCard(cornerRadius = cardCorner)
+                else Modifier.kuColorfulBorder(KuAccent.AMBER_GOLD, cornerRadius = cardCorner)
+            )
             .testTag("backup_export_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(cardCorner)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),

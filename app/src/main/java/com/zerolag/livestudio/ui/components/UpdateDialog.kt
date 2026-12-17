@@ -8,6 +8,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -78,6 +80,7 @@ fun KuUpdateDialog(
     onUpdateNowClick: () -> Unit
 ) {
     val isColorful = KuTheme.isColorful
+    val isFresh = KuTheme.isFresh
     Dialog(
         onDismissRequest = {
             if (!isDownloading) {
@@ -86,8 +89,8 @@ fun KuUpdateDialog(
         },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        if (isColorful) {
-            ColorfulUpdateDialogCard(
+        when {
+            isFresh -> FreshUpdateDialogCard(
                 activeUpdate = activeUpdate,
                 updateDownloadState = updateDownloadState,
                 pendingInstallAfterPermission = pendingInstallAfterPermission,
@@ -95,8 +98,15 @@ fun KuUpdateDialog(
                 onLaterClick = onLaterClick,
                 onUpdateNowClick = onUpdateNowClick
             )
-        } else {
-            DefaultUpdateDialogCard(
+            isColorful -> ColorfulUpdateDialogCard(
+                activeUpdate = activeUpdate,
+                updateDownloadState = updateDownloadState,
+                pendingInstallAfterPermission = pendingInstallAfterPermission,
+                isDownloading = isDownloading,
+                onLaterClick = onLaterClick,
+                onUpdateNowClick = onUpdateNowClick
+            )
+            else -> DefaultUpdateDialogCard(
                 activeUpdate = activeUpdate,
                 updateDownloadState = updateDownloadState,
                 pendingInstallAfterPermission = pendingInstallAfterPermission,
@@ -715,4 +725,201 @@ private fun ColorfulUpdateDialogCard(
             cardContent()
         }
     }
+}
+
+@Composable
+private fun FreshUpdateDialogCard(
+    activeUpdate: AppUpdateInfo,
+    updateDownloadState: AppUpdateDownloadState,
+    pendingInstallAfterPermission: Boolean,
+    isDownloading: Boolean,
+    onLaterClick: () -> Unit,
+    onUpdateNowClick: () -> Unit
+) {
+    val colors = KuTheme.colors
+    Box(
+        modifier = Modifier
+            .safeDrawingPadding()
+            .padding(horizontal = 24.dp)
+            .widthIn(max = 400.dp)
+            .fillMaxWidth()
+            .freshCard(cornerRadius = 28.dp)
+            .testTag("app_update_dialog")
+    ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(colors.freshPurple),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SystemUpdate,
+                        contentDescription = "Update available",
+                        tint = Color.White,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+
+                Text(
+                    text = "Update available",
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 22.sp,
+                    color = colors.textPrimary
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val versionLabel = if (activeUpdate.isPrerelease) {
+                        "Version ${activeUpdate.versionName} Beta (Build ${activeUpdate.versionCode})"
+                    } else {
+                        "Version ${activeUpdate.versionName} (Build ${activeUpdate.versionCode})"
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(colors.accentSoft)
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = versionLabel,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            color = colors.onAccentSoft,
+                            modifier = Modifier.testTag("app_update_version_text")
+                        )
+                    }
+
+                    Text(
+                        text = "What's new",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = colors.textPrimary
+                    )
+
+                    Text(
+                        text = activeUpdate.whatsNew,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = colors.textPrimary.copy(alpha = 0.86f)
+                    )
+
+                    when (val dlState = updateDownloadState) {
+                        is AppUpdateDownloadState.Downloading -> {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            if (dlState.progress != null) {
+                                val fraction = dlState.progress.coerceIn(0f, 1f)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.accentSoft)
+                                        .testTag("app_update_progress_bar")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(fraction)
+                                            .fillMaxHeight()
+                                            .clip(CircleShape)
+                                            .background(colors.freshPurple)
+                                    )
+                                }
+                                Text(
+                                    text = "Downloading update... ${(dlState.progress * 100).toInt()}%",
+                                    fontSize = 12.sp,
+                                    color = colors.textMuted
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    color = colors.freshPurple,
+                                    trackColor = colors.accentSoft,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(CircleShape)
+                                        .testTag("app_update_progress_bar")
+                                )
+                                Text(
+                                    text = "Downloading update...",
+                                    fontSize = 12.sp,
+                                    color = colors.textMuted
+                                )
+                            }
+                        }
+                        is AppUpdateDownloadState.Error -> {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = dlState.message,
+                                color = colors.liveRed,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                modifier = Modifier.testTag("app_update_error_text")
+                            )
+                        }
+                        else -> Unit
+                    }
+
+                    if (pendingInstallAfterPermission) {
+                        Text(
+                            text = "Allow 'Install unknown apps' in Settings to continue installation.",
+                            fontSize = 12.sp,
+                            color = colors.textMuted
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = onLaterClick,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.surfaceElevated,
+                            contentColor = colors.textPrimary
+                        ),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("update_later_button")
+                    ) {
+                        Text("Later", fontWeight = FontWeight.SemiBold)
+                    }
+
+                    Button(
+                        onClick = onUpdateNowClick,
+                        enabled = !isDownloading,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.Transparent,
+                            disabledContainerColor = Color.Transparent,
+                            contentColor = Color.White,
+                            disabledContentColor = Color.White.copy(alpha = 0.85f)
+                        ),
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .freshPrimaryButton(colors.freshPink, cornerRadius = 16.dp, enabled = !isDownloading)
+                            .testTag("update_now_button")
+                    ) {
+                        Text("Update now", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
 }

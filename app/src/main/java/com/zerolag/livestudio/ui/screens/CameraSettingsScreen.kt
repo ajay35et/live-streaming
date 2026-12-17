@@ -26,7 +26,10 @@ import androidx.compose.ui.unit.sp
 import com.example.ui.theme.KuAccent
 import com.example.ui.theme.KuTheme
 import com.zerolag.livestudio.data.models.CameraShape
+import com.zerolag.livestudio.ui.components.FreshScreenHeader
 import com.zerolag.livestudio.ui.components.KuSectionLabel
+import com.zerolag.livestudio.ui.components.KuSwitch
+import com.zerolag.livestudio.ui.components.freshPrimaryButton
 import com.zerolag.livestudio.ui.components.kuAccentCard
 import com.zerolag.livestudio.ui.components.kuPrimaryCtaBrush
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
@@ -42,19 +45,24 @@ fun CameraSettingsScreen(
     var selectedShape by remember { mutableStateOf(CameraShape.CIRCULAR) }
     var isFrontCamera by remember { mutableStateOf(true) }
     var isMirrored by remember { mutableStateOf(true) }
+    val isFresh = KuTheme.isFresh
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Facecam & Camera", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
-                windowInsets = kuTopBarInsets()
-            )
+            if (isFresh) {
+                FreshScreenHeader(title = "Facecam & Camera", onBack = onBack)
+            } else {
+                TopAppBar(
+                    title = { Text("Facecam & Camera", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
+                    windowInsets = kuTopBarInsets()
+                )
+            }
         },
         containerColor = colors.background,
         contentWindowInsets = kuSafeScreenInsets(),
@@ -92,8 +100,11 @@ fun CameraSettingsScreen(
                                 .size(40.dp)
                                 .clip(CircleShape)
                                 .then(
-                                    if (isColorful) Modifier.background(kuPrimaryCtaBrush())
-                                    else Modifier.background(colors.primary)
+                                    when {
+                                        isFresh -> Modifier.background(colors.freshPurple)
+                                        isColorful -> Modifier.background(kuPrimaryCtaBrush())
+                                        else -> Modifier.background(colors.primary)
+                                    }
                                 )
                         )
                         Spacer(modifier = Modifier.height(8.dp))
@@ -118,8 +129,11 @@ fun CameraSettingsScreen(
                                 .size(40.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .then(
-                                    if (isColorful) Modifier.background(Brush.linearGradient(listOf(KuAccent.CYAN_BLUE.start, KuAccent.CYAN_BLUE.end)))
-                                    else Modifier.background(colors.secondary)
+                                    when {
+                                        isFresh -> Modifier.background(colors.freshBlue)
+                                        isColorful -> Modifier.background(Brush.linearGradient(listOf(KuAccent.CYAN_BLUE.start, KuAccent.CYAN_BLUE.end)))
+                                        else -> Modifier.background(colors.secondary)
+                                    }
                                 )
                         )
                         Spacer(modifier = Modifier.height(8.dp))
@@ -136,10 +150,13 @@ fun CameraSettingsScreen(
                     onClick = { isFrontCamera = true },
                     label = { Text("Front Camera") },
                     leadingIcon = { Icon(Icons.Rounded.CameraFront, contentDescription = null) },
+                    border = if (isFresh) null else FilterChipDefaults.filterChipBorder(enabled = true, selected = isFrontCamera),
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = colors.primary,
+                        selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
                         selectedLabelColor = Color.White,
-                        selectedLeadingIconColor = Color.White
+                        selectedLeadingIconColor = Color.White,
+                        containerColor = if (isFresh) colors.surfaceElevated else Color.Unspecified,
+                        labelColor = if (isFresh) colors.textPrimary else Color.Unspecified
                     )
                 )
                 FilterChip(
@@ -147,10 +164,13 @@ fun CameraSettingsScreen(
                     onClick = { isFrontCamera = false },
                     label = { Text("Rear Camera") },
                     leadingIcon = { Icon(Icons.Rounded.CameraRear, contentDescription = null) },
+                    border = if (isFresh) null else FilterChipDefaults.filterChipBorder(enabled = true, selected = !isFrontCamera),
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = colors.primary,
+                        selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
                         selectedLabelColor = Color.White,
-                        selectedLeadingIconColor = Color.White
+                        selectedLeadingIconColor = Color.White,
+                        containerColor = if (isFresh) colors.surfaceElevated else Color.Unspecified,
+                        labelColor = if (isFresh) colors.textPrimary else Color.Unspecified
                     )
                 )
             }
@@ -161,7 +181,7 @@ fun CameraSettingsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(text = "Mirror Camera Preview", color = colors.textPrimary, fontSize = 14.sp)
-                Switch(
+                KuSwitch(
                     checked = isMirrored,
                     onCheckedChange = { isMirrored = it }
                 )
@@ -178,15 +198,18 @@ fun CameraSettingsScreen(
                     .fillMaxWidth()
                     .height(52.dp)
                     .then(
-                        if (isColorful) Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
-                        else Modifier
+                        when {
+                            isFresh -> Modifier.freshPrimaryButton(colors.freshPurple, cornerRadius = 16.dp)
+                            isColorful -> Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
+                            else -> Modifier
+                        }
                     )
                     .testTag("save_camera_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isColorful) Color.Transparent else colors.primary,
+                    containerColor = if (isFresh || isColorful) Color.Transparent else colors.primary,
                     contentColor = Color.White
                 ),
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(if (isFresh) 16.dp else 14.dp)
             ) {
                 Text("Add Camera to Studio", fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }
@@ -205,18 +228,24 @@ fun TextOverlayEditorScreen(
     var selectedTextColor by remember { mutableStateOf("#FFFFFF") }
     var selectedBgColor by remember { mutableStateOf("#6525F5") }
 
+    val isFresh = KuTheme.isFresh
+
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Text Overlay", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
-                windowInsets = kuTopBarInsets()
-            )
+            if (isFresh) {
+                FreshScreenHeader(title = "Text Overlay", onBack = onBack)
+            } else {
+                TopAppBar(
+                    title = { Text("Text Overlay", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
+                    windowInsets = kuTopBarInsets()
+                )
+            }
         },
         containerColor = colors.background,
         contentWindowInsets = kuSafeScreenInsets(),
@@ -274,15 +303,18 @@ fun TextOverlayEditorScreen(
                     .fillMaxWidth()
                     .height(52.dp)
                     .then(
-                        if (isColorfulText) Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
-                        else Modifier
+                        when {
+                            isFresh -> Modifier.freshPrimaryButton(colors.freshPurple, cornerRadius = 16.dp)
+                            isColorfulText -> Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
+                            else -> Modifier
+                        }
                     )
                     .testTag("save_text_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isColorfulText) Color.Transparent else colors.primary,
+                    containerColor = if (isFresh || isColorfulText) Color.Transparent else colors.primary,
                     contentColor = Color.White
                 ),
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(if (isFresh) 16.dp else 14.dp)
             ) {
                 Text("Add Text Overlay", fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }
@@ -299,19 +331,24 @@ fun BrowserSourceEditorScreen(
     val colors = KuTheme.colors
     var webUrl by remember { mutableStateOf("") }
     var urlError by remember { mutableStateOf<String?>(null) }
+    val isFresh = KuTheme.isFresh
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Browser Overlay", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
-                windowInsets = kuTopBarInsets()
-            )
+            if (isFresh) {
+                FreshScreenHeader(title = "Browser Overlay", onBack = onBack)
+            } else {
+                TopAppBar(
+                    title = { Text("Browser Overlay", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
+                    windowInsets = kuTopBarInsets()
+                )
+            }
         },
         containerColor = colors.background,
         contentWindowInsets = kuSafeScreenInsets(),
@@ -369,15 +406,18 @@ fun BrowserSourceEditorScreen(
                     .fillMaxWidth()
                     .height(52.dp)
                     .then(
-                        if (isColorfulBrowser) Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
-                        else Modifier
+                        when {
+                            isFresh -> Modifier.freshPrimaryButton(colors.freshPurple, cornerRadius = 16.dp)
+                            isColorfulBrowser -> Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
+                            else -> Modifier
+                        }
                     )
                     .testTag("save_browser_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isColorfulBrowser) Color.Transparent else colors.primary,
+                    containerColor = if (isFresh || isColorfulBrowser) Color.Transparent else colors.primary,
                     contentColor = Color.White
                 ),
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(if (isFresh) 16.dp else 14.dp)
             ) {
                 Text("Add Browser Overlay", fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }

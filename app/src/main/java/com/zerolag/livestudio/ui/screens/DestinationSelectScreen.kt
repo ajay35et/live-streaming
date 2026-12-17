@@ -36,7 +36,9 @@ import androidx.compose.ui.unit.sp
 import com.example.ui.theme.KuAccent
 import com.example.ui.theme.KuTheme
 import com.zerolag.livestudio.data.models.StreamDestination
+import com.zerolag.livestudio.ui.components.FreshScreenHeader
 import com.zerolag.livestudio.ui.components.KuGradientIconTile
+import com.zerolag.livestudio.ui.components.freshPrimaryButton
 import com.zerolag.livestudio.ui.components.kuAccentCard
 import com.zerolag.livestudio.ui.components.kuPrimaryCtaBrush
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
@@ -49,18 +51,23 @@ fun DestinationSelectScreen(
     onBack: () -> Unit
 ) {
     val colors = KuTheme.colors
+    val isFresh = KuTheme.isFresh
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Select Destination", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
-                windowInsets = kuTopBarInsets()
-            )
+            if (isFresh) {
+                FreshScreenHeader(title = "Select Destination", onBack = onBack)
+            } else {
+                TopAppBar(
+                    title = { Text("Select Destination", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
+                    windowInsets = kuTopBarInsets()
+                )
+            }
         },
         containerColor = colors.background,
         contentWindowInsets = kuSafeScreenInsets(),
@@ -134,36 +141,64 @@ fun RtmpConfigScreen(
     val context = LocalContext.current
 
     val isConfigured = savedRtmpUrl.isNotBlank() && savedStreamKey.isNotBlank()
+    val isFresh = KuTheme.isFresh
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("RTMP Settings", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack, enabled = !isSaving, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
+            if (isFresh) {
+                FreshScreenHeader(
+                    title = "RTMP Settings",
+                    onBack = if (isSaving) null else onBack,
+                    actions = {
+                        Box(
+                            modifier = Modifier
+                                .padding(end = 10.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    if (isConfigured) colors.freshGreen
+                                    else colors.freshYellow
+                                )
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .testTag("rtmp_saved_status_badge")
+                        ) {
+                            Text(
+                                text = if (isConfigured) "Saved" else "Not Set",
+                                color = if (isConfigured) Color.White else Color(0xFF1A1530),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
-                },
-                actions = {
-                    Box(
-                        modifier = Modifier
-                            .padding(end = 12.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (isConfigured) colors.success.copy(alpha = 0.16f) else colors.warningOrange.copy(alpha = 0.16f))
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                            .testTag("rtmp_saved_status_badge")
-                    ) {
-                        Text(
-                            text = if (isConfigured) "Saved" else "Not Set",
-                            color = if (isConfigured) colors.success else colors.warningOrange,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
-                windowInsets = kuTopBarInsets()
-            )
+                )
+            } else {
+                TopAppBar(
+                    title = { Text("RTMP Settings", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack, enabled = !isSaving, modifier = Modifier.minimumInteractiveComponentSize()) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
+                        }
+                    },
+                    actions = {
+                        Box(
+                            modifier = Modifier
+                                .padding(end = 12.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isConfigured) colors.success.copy(alpha = 0.16f) else colors.warningOrange.copy(alpha = 0.16f))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .testTag("rtmp_saved_status_badge")
+                        ) {
+                            Text(
+                                text = if (isConfigured) "Saved" else "Not Set",
+                                color = if (isConfigured) colors.success else colors.warningOrange,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
+                    windowInsets = kuTopBarInsets()
+                )
+            }
         },
         containerColor = colors.background,
         contentWindowInsets = kuSafeScreenInsets(),
@@ -336,15 +371,20 @@ fun RtmpConfigScreen(
                     .fillMaxWidth()
                     .height(52.dp)
                     .then(
-                        if (isColorful && !isSaving) Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
-                        else Modifier
+                        when {
+                            isFresh -> Modifier.freshPrimaryButton(colors.freshPurple, cornerRadius = 16.dp, enabled = !isSaving)
+                            isColorful && !isSaving -> Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
+                            else -> Modifier
+                        }
                     )
                     .testTag("save_rtmp_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isColorful && !isSaving) Color.Transparent else colors.primary,
-                    contentColor = Color.White
+                    containerColor = if (isFresh || (isColorful && !isSaving)) Color.Transparent else colors.primary,
+                    contentColor = Color.White,
+                    disabledContainerColor = if (isFresh) Color.Transparent else colors.primary.copy(alpha = 0.5f),
+                    disabledContentColor = Color.White
                 ),
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(if (isFresh) 16.dp else 14.dp)
             ) {
                 if (isSaving) {
                     Text("Saving...", fontWeight = FontWeight.Bold, fontSize = 14.sp)

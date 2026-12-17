@@ -19,6 +19,12 @@ enum class KuStyle(
         label = "Colourful",
         swatchStart = Color(0xFF6525F5),
         swatchEnd = Color(0xFFFF4D9D)
+    ),
+    FRESH(
+        id = "FRESH",
+        label = "Fresh",
+        swatchStart = Color(0xFF6A2FB4),
+        swatchEnd = Color(0xFFF2127F)
     );
 
     companion object {

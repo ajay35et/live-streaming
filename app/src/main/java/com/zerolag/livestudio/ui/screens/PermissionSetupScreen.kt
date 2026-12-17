@@ -32,7 +32,9 @@ import com.example.ui.theme.KuTheme
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.PermissionStatus
 import com.google.accompanist.permissions.rememberMultiplePermissionsState
+import com.zerolag.livestudio.ui.components.FreshScreenHeader
 import com.zerolag.livestudio.ui.components.KuGradientIconTile
+import com.zerolag.livestudio.ui.components.freshPrimaryButton
 import com.zerolag.livestudio.ui.components.kuAccentCard
 import com.zerolag.livestudio.ui.components.kuPrimaryCtaBrush
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
@@ -51,18 +53,24 @@ fun PermissionSetupScreen(
         permissions = permissionList
     )
 
+    val isFresh = KuTheme.isFresh
+
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Required Permissions", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
-                windowInsets = kuTopBarInsets()
-            )
+            if (isFresh) {
+                FreshScreenHeader(title = "Required Permissions", onBack = onBack)
+            } else {
+                TopAppBar(
+                    title = { Text("Required Permissions", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
+                    windowInsets = kuTopBarInsets()
+                )
+            }
         },
         containerColor = colors.background,
         contentWindowInsets = kuSafeScreenInsets(),
@@ -137,15 +145,18 @@ fun PermissionSetupScreen(
                     .fillMaxWidth()
                     .height(52.dp)
                     .then(
-                        if (isColorful) Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
-                        else Modifier
+                        when {
+                            isFresh -> Modifier.freshPrimaryButton(colors.freshPurple, cornerRadius = 16.dp)
+                            isColorful -> Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
+                            else -> Modifier
+                        }
                     )
                     .testTag("grant_permissions_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isColorful) Color.Transparent else colors.primary,
+                    containerColor = if (isFresh || isColorful) Color.Transparent else colors.primary,
                     contentColor = Color.White
                 ),
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(if (isFresh) 16.dp else 14.dp)
             ) {
                 Text(
                     text = if (permissionState.allPermissionsGranted) "Permissions Ready — Continue" else "Grant Permissions",
@@ -167,6 +178,7 @@ fun PermissionCard(
 ) {
     val colors = KuTheme.colors
     val isColorful = KuTheme.isColorful
+    val isFresh = KuTheme.isFresh
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -178,7 +190,7 @@ fun PermissionCard(
             modifier = Modifier.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (isColorful) {
+            if (isColorful || isFresh) {
                 KuGradientIconTile(
                     icon = icon,
                     contentDescription = title,

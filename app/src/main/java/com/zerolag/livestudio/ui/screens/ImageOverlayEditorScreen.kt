@@ -28,6 +28,9 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.ui.theme.KuAccent
 import com.example.ui.theme.KuTheme
+import com.zerolag.livestudio.ui.components.FreshScreenHeader
+import com.zerolag.livestudio.ui.components.freshCard
+import com.zerolag.livestudio.ui.components.freshPrimaryButton
 import com.zerolag.livestudio.ui.components.kuColorfulBorder
 import com.zerolag.livestudio.ui.components.kuPrimaryCtaBrush
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
@@ -49,18 +52,24 @@ fun ImageOverlayEditorScreen(
         selectedImageUri = uri
     }
 
+    val isFresh = KuTheme.isFresh
+
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Image Overlay", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
-                windowInsets = kuTopBarInsets()
-            )
+            if (isFresh) {
+                FreshScreenHeader(title = "Image Overlay", onBack = onBack)
+            } else {
+                TopAppBar(
+                    title = { Text("Image Overlay", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
+                    windowInsets = kuTopBarInsets()
+                )
+            }
         },
         containerColor = colors.background,
         contentWindowInsets = kuSafeScreenInsets(),
@@ -80,9 +89,16 @@ fun ImageOverlayEditorScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(200.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.surface)
-                    .kuColorfulBorder(KuAccent.EMERALD_TEAL, cornerRadius = 16.dp),
+                    .then(
+                        if (isFresh) {
+                            Modifier.freshCard(cornerRadius = 20.dp)
+                        } else {
+                            Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(colors.surface)
+                                .kuColorfulBorder(KuAccent.EMERALD_TEAL, cornerRadius = 16.dp)
+                        }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 if (selectedImageUri != null) {
@@ -140,18 +156,20 @@ fun ImageOverlayEditorScreen(
                     .fillMaxWidth()
                     .height(52.dp)
                     .then(
-                        if (isColorful && selectedImageUri != null) {
-                            Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
-                        } else {
-                            Modifier
+                        when {
+                            isFresh -> Modifier.freshPrimaryButton(colors.freshPurple, cornerRadius = 16.dp, enabled = selectedImageUri != null)
+                            isColorful && selectedImageUri != null -> Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
+                            else -> Modifier
                         }
                     )
                     .testTag("save_image_overlay_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isColorful && selectedImageUri != null) Color.Transparent else colors.primary,
-                    contentColor = Color.White
+                    containerColor = if (isFresh || (isColorful && selectedImageUri != null)) Color.Transparent else colors.primary,
+                    contentColor = Color.White,
+                    disabledContainerColor = if (isFresh) Color.Transparent else colors.primary.copy(alpha = 0.45f),
+                    disabledContentColor = Color.White
                 ),
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(if (isFresh) 16.dp else 14.dp)
             ) {
                 Text("Add Image Overlay", fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }

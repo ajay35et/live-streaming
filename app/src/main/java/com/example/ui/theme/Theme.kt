@@ -51,6 +51,11 @@ object KuTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalKuStyle.current == KuStyle.COLOURFUL
+
+    val isFresh: Boolean
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalKuStyle.current == KuStyle.FRESH
 }
 
 private fun KuColors.toMaterialColorScheme() = if (isDark) {
@@ -112,10 +117,18 @@ fun KuLiveTheme(
         KuThemeMode.DARK -> true
     }
 
-    val targetColors = when {
-        !useDark -> LightKuColors
-        amoledBlack -> AmoledKuColors
-        else -> DarkKuColors
+    val targetColors = if (style == KuStyle.FRESH) {
+        when {
+            !useDark -> FreshLightKuColors
+            amoledBlack -> FreshAmoledKuColors
+            else -> FreshDarkKuColors
+        }
+    } else {
+        when {
+            !useDark -> LightKuColors
+            amoledBlack -> AmoledKuColors
+            else -> DarkKuColors
+        }
     }
 
     val animMs = if (isStreamLive) 0 else 250

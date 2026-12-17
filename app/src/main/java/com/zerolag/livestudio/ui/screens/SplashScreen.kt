@@ -4,17 +4,25 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.graphics.Brush
 import com.example.ui.theme.KuAccent
 import com.example.ui.theme.KuTheme
 import com.zerolag.livestudio.ui.components.HomeDashboardSkeleton
@@ -33,6 +41,67 @@ fun SplashScreen(
     LaunchedEffect(Unit) {
         delay(650L)
         onSplashFinished()
+    }
+
+    if (KuTheme.isFresh) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.freshHeaderPurple)
+                .drawBehind {
+                    drawCircle(
+                        color = colors.freshYellow.copy(alpha = 0.92f),
+                        radius = 120.dp.toPx(),
+                        center = Offset(size.width * 0.90f, size.height * 0.14f)
+                    )
+                    drawCircle(
+                        color = colors.freshPurpleSoft.copy(alpha = 0.65f),
+                        radius = 75.dp.toPx(),
+                        center = Offset(size.width * 0.12f, size.height * 0.84f)
+                    )
+                }
+                .windowInsetsPadding(kuSafeScreenInsets())
+                .testTag("splash_screen"),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.testTag("splash_skeleton")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(92.dp)
+                        .shadow(16.dp, RoundedCornerShape(26.dp), clip = false)
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(Color.White),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = "KU LIVE Logo",
+                        tint = colors.freshPurple,
+                        modifier = Modifier.size(54.dp)
+                    )
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "KU LIVE",
+                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 28.sp,
+                        letterSpacing = 1.sp
+                    )
+                    Text(
+                        text = "Broadcast Studio",
+                        color = Color.White.copy(alpha = 0.82f),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+        return
     }
 
     Scaffold(

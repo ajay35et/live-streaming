@@ -36,6 +36,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.DualMicAccessibilityService
 import com.example.ui.theme.KuAccent
 import com.example.ui.theme.KuTheme
+import com.zerolag.livestudio.ui.components.KuSwitch
+import com.zerolag.livestudio.ui.components.freshCard
 import com.zerolag.livestudio.data.models.AudioEffectAttachStatus
 import com.zerolag.livestudio.data.models.EchoCancellationMode
 import com.zerolag.livestudio.data.models.StreamState
@@ -321,13 +323,18 @@ fun DualMicCard(
         )
     }
 
+    val isFresh = KuTheme.isFresh
+    val cardCorner = if (isFresh) 20.dp else 16.dp
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .kuColorfulBorder(KuAccent.EMERALD_TEAL, cornerRadius = 16.dp)
+            .then(
+                if (isFresh) Modifier.freshCard(cornerRadius = cardCorner)
+                else Modifier.kuColorfulBorder(KuAccent.EMERALD_TEAL, cornerRadius = cardCorner)
+            )
             .testTag("dual_mic_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(cardCorner)
     ) {
         Column(
             modifier = Modifier
@@ -384,7 +391,7 @@ fun DualMicCard(
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                Switch(
+                KuSwitch(
                     checked = dualMicEnabled,
                     onCheckedChange = { checked ->
                         feedbackMessage = null

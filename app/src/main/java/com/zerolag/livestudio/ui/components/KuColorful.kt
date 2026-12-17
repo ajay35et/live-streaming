@@ -42,8 +42,14 @@ fun Modifier.kuAccentCard(
     selected: Boolean = false
 ): Modifier = composed {
     val colors = KuTheme.colors
-    val shape = RoundedCornerShape(cornerRadius)
-    if (!KuTheme.isColorful) {
+    if (KuTheme.isFresh) {
+        freshCard(
+            cornerRadius = if (cornerRadius == 16.dp || cornerRadius == 18.dp) 20.dp else cornerRadius,
+            selected = selected,
+            selectedBorderColor = colors.freshPurple
+        )
+    } else if (!KuTheme.isColorful) {
+        val shape = RoundedCornerShape(cornerRadius)
         this
             .clip(shape)
             .background(if (selected) colors.accentSoft.copy(alpha = 0.45f) else colors.surface)
@@ -53,6 +59,7 @@ fun Modifier.kuAccentCard(
                 shape = shape
             )
     } else {
+        val shape = RoundedCornerShape(cornerRadius)
         val borderAlpha = when {
             selected -> 0.9f
             colors.isDark -> 0.45f
@@ -85,17 +92,25 @@ fun Modifier.kuColorfulBorder(
 ): Modifier = composed {
     val colors = KuTheme.colors
     val shape: Shape = RoundedCornerShape(cornerRadius)
-    if (!KuTheme.isColorful) {
-        border(width = width, color = colors.border, shape = shape)
-    } else {
-        val resolvedAlpha = alpha ?: if (colors.isDark) 0.45f else 0.35f
-        border(
-            width = width,
-            brush = Brush.linearGradient(
-                listOf(accent.start.copy(alpha = resolvedAlpha), accent.end.copy(alpha = resolvedAlpha))
-            ),
-            shape = shape
-        )
+    when {
+        KuTheme.isFresh -> {
+            if (colors.isDark) {
+                border(width = width, color = colors.border, shape = shape)
+            } else {
+                this
+            }
+        }
+        !KuTheme.isColorful -> border(width = width, color = colors.border, shape = shape)
+        else -> {
+            val resolvedAlpha = alpha ?: if (colors.isDark) 0.45f else 0.35f
+            border(
+                width = width,
+                brush = Brush.linearGradient(
+                    listOf(accent.start.copy(alpha = resolvedAlpha), accent.end.copy(alpha = resolvedAlpha))
+                ),
+                shape = shape
+            )
+        }
     }
 }
 
@@ -125,17 +140,20 @@ fun KuGradientIconTile(
     iconSize: Dp = 22.dp,
     cornerRadius: Dp = 12.dp
 ) {
+    val colors = KuTheme.colors
     val isColorful = KuTheme.isColorful
+    val isFresh = KuTheme.isFresh
     val shape = RoundedCornerShape(cornerRadius)
+    val freshColor = kuAccentToFreshColor(accent, colors)
     Box(
         modifier = modifier
             .size(size)
             .clip(shape)
             .then(
-                if (isColorful) {
-                    Modifier.background(rememberKuAccentBrush(accent))
-                } else {
-                    Modifier.background(fallbackColor.copy(alpha = 0.16f))
+                when {
+                    isFresh -> Modifier.background(freshColor)
+                    isColorful -> Modifier.background(rememberKuAccentBrush(accent))
+                    else -> Modifier.background(fallbackColor.copy(alpha = 0.16f))
                 }
             ),
         contentAlignment = Alignment.Center
@@ -143,7 +161,7 @@ fun KuGradientIconTile(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = if (isColorful) Color.White else fallbackColor,
+            tint = if (isColorful || isFresh) Color.White else fallbackColor,
             modifier = Modifier.size(iconSize)
         )
     }

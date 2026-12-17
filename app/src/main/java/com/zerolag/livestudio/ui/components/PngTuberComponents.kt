@@ -269,6 +269,7 @@ fun PngTuberProfilePickerDialog(
     onDismiss: () -> Unit
 ) {
     val colors = KuTheme.colors
+    val isFresh = KuTheme.isFresh
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -278,11 +279,14 @@ fun PngTuberProfilePickerDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .safeDrawingPadding()
-                .kuColorfulBorder(KuAccent.AMBER_GOLD, cornerRadius = 22.dp)
+                .then(
+                    if (isFresh) Modifier.freshCard(cornerRadius = 24.dp)
+                    else Modifier.kuColorfulBorder(KuAccent.AMBER_GOLD, cornerRadius = 22.dp)
+                )
                 .testTag("pngtuber_picker_dialog"),
-            shape = RoundedCornerShape(22.dp),
-            color = colors.surface,
-            border = if (KuTheme.isColorful) null else androidx.compose.foundation.BorderStroke(1.dp, colors.border)
+            shape = RoundedCornerShape(if (isFresh) 24.dp else 22.dp),
+            color = if (isFresh) Color.Transparent else colors.surface,
+            border = if (KuTheme.isColorful || isFresh) null else androidx.compose.foundation.BorderStroke(1.dp, colors.border)
         ) {
             Column(
                 modifier = Modifier
@@ -463,6 +467,7 @@ fun PngTuberInspectorControls(
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold
         )
+        val isFresh = KuTheme.isFresh
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -473,8 +478,9 @@ fun PngTuberInspectorControls(
                     selected = selected,
                     onClick = { onUpdateConfig(config.copy(movementStyle = style)) },
                     label = { Text(style.label, fontSize = 11.sp) },
+                    border = if (isFresh) null else FilterChipDefaults.filterChipBorder(enabled = true, selected = selected),
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = colors.primary,
+                        selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
                         selectedLabelColor = Color.White,
                         containerColor = colors.surfaceElevated,
                         labelColor = colors.textPrimary
@@ -495,7 +501,7 @@ fun PngTuberInspectorControls(
                 fontSize = 11.sp,
                 modifier = Modifier.width(86.dp)
             )
-            Slider(
+            KuStyledSlider(
                 value = config.movementIntensity,
                 onValueChange = { value ->
                     onUpdateConfig(
@@ -508,11 +514,9 @@ fun PngTuberInspectorControls(
                     )
                 },
                 valueRange = PngTuberLayerConfig.MIN_MOVEMENT_INTENSITY..PngTuberLayerConfig.MAX_MOVEMENT_INTENSITY,
-                colors = SliderDefaults.colors(
-                    thumbColor = colors.primary,
-                    activeTrackColor = colors.primary,
-                    inactiveTrackColor = colors.border
-                ),
+                accentColor = colors.freshPurple,
+                defaultThumbColor = colors.primary,
+                defaultActiveTrackColor = colors.primary,
                 modifier = Modifier
                     .weight(1f)
                     .testTag("pngtuber_intensity_slider")
@@ -531,7 +535,7 @@ fun PngTuberInspectorControls(
                     fontSize = 11.sp,
                     modifier = Modifier.width(86.dp)
                 )
-                Slider(
+                KuStyledSlider(
                     value = config.voiceThreshold,
                     onValueChange = { value ->
                         onUpdateConfig(
@@ -544,11 +548,9 @@ fun PngTuberInspectorControls(
                         )
                     },
                     valueRange = PngTuberLayerConfig.MIN_VOICE_THRESHOLD..PngTuberLayerConfig.MAX_VOICE_THRESHOLD,
-                    colors = SliderDefaults.colors(
-                        thumbColor = colors.secondary,
-                        activeTrackColor = colors.secondary,
-                        inactiveTrackColor = colors.border
-                    ),
+                    accentColor = colors.freshPink,
+                    defaultThumbColor = colors.secondary,
+                    defaultActiveTrackColor = colors.secondary,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("pngtuber_threshold_slider")
@@ -580,8 +582,9 @@ fun PngTuberInspectorControls(
                         .border(1.dp, colors.border, CircleShape)
                         .testTag("pngtuber_mic_meter")
                 ) {
-                    val meterModifier = if (KuTheme.isColorful) {
-                        Modifier.background(
+                    val meterModifier = when {
+                        isFresh -> Modifier.background(if (isTriggered) colors.freshGreen else colors.freshPurple)
+                        KuTheme.isColorful -> Modifier.background(
                             Brush.horizontalGradient(
                                 listOf(
                                     KuAccent.EMERALD_TEAL.start,
@@ -589,8 +592,7 @@ fun PngTuberInspectorControls(
                                 )
                             )
                         )
-                    } else {
-                        Modifier.background(if (isTriggered) colors.success else colors.primary)
+                        else -> Modifier.background(if (isTriggered) colors.success else colors.primary)
                     }
                     Box(
                         modifier = Modifier
@@ -629,7 +631,7 @@ fun PngTuberInspectorControls(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium
             )
-            Switch(
+            KuSwitch(
                 checked = config.mirrorHorizontal,
                 onCheckedChange = { checked ->
                     onUpdateConfig(config.copy(mirrorHorizontal = checked))

@@ -26,7 +26,10 @@ import com.example.ui.theme.KuMonoMetricStyle
 import com.example.ui.theme.KuTheme
 import com.zerolag.livestudio.data.models.CanvasMode
 import com.zerolag.livestudio.data.models.ScreenScaleMode
+import com.zerolag.livestudio.ui.components.FreshScreenHeader
 import com.zerolag.livestudio.ui.components.KuSectionLabel
+import com.zerolag.livestudio.ui.components.KuStyledSlider
+import com.zerolag.livestudio.ui.components.freshPrimaryButton
 import com.zerolag.livestudio.ui.components.kuAccentCard
 import com.zerolag.livestudio.ui.components.kuPrimaryCtaBrush
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
@@ -66,18 +69,24 @@ fun StreamQualityScreen(
         )
     }
 
+    val isFresh = KuTheme.isFresh
+
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Video Quality", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
-                windowInsets = kuTopBarInsets()
-            )
+            if (isFresh) {
+                FreshScreenHeader(title = "Video Quality", onBack = onBack)
+            } else {
+                TopAppBar(
+                    title = { Text("Video Quality", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
+                    windowInsets = kuTopBarInsets()
+                )
+            }
         },
         containerColor = colors.background,
         contentWindowInsets = kuSafeScreenInsets(),
@@ -202,8 +211,9 @@ fun StreamQualityScreen(
                     label = {
                         Text(if (isVertical) "SHORT VERTICAL (9:16)" else "LANDSCAPE (16:9)")
                     },
+                    border = if (isFresh) null else FilterChipDefaults.filterChipBorder(enabled = !isLive, selected = true),
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = colors.primary,
+                        selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
                         selectedLabelColor = Color.White
                     ),
                     modifier = Modifier.testTag(
@@ -218,14 +228,21 @@ fun StreamQualityScreen(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 scaleOptions.forEach { mode ->
                     key(mode.name) {
+                        val isSelected = selectedScaleMode == mode
                         FilterChip(
-                            selected = selectedScaleMode == mode,
+                            selected = isSelected,
                             onClick = { selectedScaleMode = mode },
                             enabled = !(isLive && mode == ScreenScaleMode.MATCH_SOURCE),
                             label = { Text(mode.label, fontSize = 12.sp) },
+                            border = if (isFresh) null else FilterChipDefaults.filterChipBorder(
+                                enabled = !(isLive && mode == ScreenScaleMode.MATCH_SOURCE),
+                                selected = isSelected
+                            ),
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = colors.primary,
-                                selectedLabelColor = Color.White
+                                selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
+                                selectedLabelColor = Color.White,
+                                containerColor = if (isFresh) colors.surfaceElevated else Color.Unspecified,
+                                labelColor = if (isFresh) colors.textPrimary else Color.Unspecified
                             ),
                             modifier = Modifier.testTag("quality_scale_mode_${mode.id.lowercase()}")
                         )
@@ -279,9 +296,12 @@ fun StreamQualityScreen(
                     onClick = { selectedFps = 30 },
                     enabled = !isLive,
                     label = { Text("30 FPS") },
+                    border = if (isFresh) null else FilterChipDefaults.filterChipBorder(enabled = !isLive, selected = selectedFps == 30),
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = colors.primary,
-                        selectedLabelColor = Color.White
+                        selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
+                        selectedLabelColor = Color.White,
+                        containerColor = if (isFresh) colors.surfaceElevated else Color.Unspecified,
+                        labelColor = if (isFresh) colors.textPrimary else Color.Unspecified
                     )
                 )
                 FilterChip(
@@ -289,9 +309,12 @@ fun StreamQualityScreen(
                     onClick = { selectedFps = 60 },
                     enabled = !isLive,
                     label = { Text("60 FPS Smooth") },
+                    border = if (isFresh) null else FilterChipDefaults.filterChipBorder(enabled = !isLive, selected = selectedFps == 60),
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = colors.primary,
-                        selectedLabelColor = Color.White
+                        selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
+                        selectedLabelColor = Color.White,
+                        containerColor = if (isFresh) colors.surfaceElevated else Color.Unspecified,
+                        labelColor = if (isFresh) colors.textPrimary else Color.Unspecified
                     )
                 )
             }
@@ -307,22 +330,25 @@ fun StreamQualityScreen(
                 KuSectionLabel(title = "TARGET VIDEO BITRATE", accent = KuAccent.AMBER_GOLD)
                 Text(
                     text = formatBitrate(snappedBitrateKbps),
-                    color = if (isColorful) KuAccent.CYAN_BLUE.start else colors.primary,
+                    color = when {
+                        isFresh -> colors.freshBlue
+                        isColorful -> KuAccent.CYAN_BLUE.start
+                        else -> colors.primary
+                    },
                     style = KuMonoMetricStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
                     modifier = Modifier.testTag("quality_bitrate_label")
                 )
             }
 
-            Slider(
+            KuStyledSlider(
                 value = bitrateMbpsSlider,
                 onValueChange = { bitrateMbpsSlider = snapMbpsToHalf(it) },
                 enabled = !isLive,
                 valueRange = 1f..20f,
                 steps = 37,
-                colors = SliderDefaults.colors(
-                    thumbColor = if (isColorful) KuAccent.PURPLE_MAGENTA.start else colors.primary,
-                    activeTrackColor = if (isColorful) KuAccent.PURPLE_MAGENTA.start else colors.primary
-                ),
+                accentColor = colors.freshPurple,
+                defaultThumbColor = if (isColorful) KuAccent.PURPLE_MAGENTA.start else colors.primary,
+                defaultActiveTrackColor = if (isColorful) KuAccent.PURPLE_MAGENTA.start else colors.primary,
                 modifier = Modifier.testTag("quality_bitrate_slider")
             )
 
@@ -349,15 +375,18 @@ fun StreamQualityScreen(
                     .fillMaxWidth()
                     .height(52.dp)
                     .then(
-                        if (isColorful) Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
-                        else Modifier
+                        when {
+                            isFresh -> Modifier.freshPrimaryButton(colors.freshPurple, cornerRadius = 16.dp)
+                            isColorful -> Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
+                            else -> Modifier
+                        }
                     )
                     .testTag("save_quality_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isColorful) Color.Transparent else colors.primary,
+                    containerColor = if (isFresh || isColorful) Color.Transparent else colors.primary,
                     contentColor = Color.White
                 ),
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(if (isFresh) 16.dp else 14.dp)
             ) {
                 Text("Apply Quality Preset", fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }
@@ -374,20 +403,21 @@ fun QualityOptionCard(
     onClick: () -> Unit
 ) {
     val colors = KuTheme.colors
+    val cardCorner = if (KuTheme.isFresh) 20.dp else 16.dp
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .then(
                 if (enabled) {
-                    Modifier.kuAccentCard(KuAccent.PURPLE_MAGENTA, cornerRadius = 16.dp, selected = isSelected)
+                    Modifier.kuAccentCard(KuAccent.PURPLE_MAGENTA, cornerRadius = cardCorner, selected = isSelected)
                 } else {
                     Modifier
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(cardCorner))
                         .background(colors.surface.copy(alpha = 0.5f))
                         .border(
                             width = if (isSelected) 1.5.dp else 1.dp,
                             color = if (isSelected) colors.primary else colors.border,
-                            shape = RoundedCornerShape(16.dp)
+                            shape = RoundedCornerShape(cardCorner)
                         )
                 }
             )

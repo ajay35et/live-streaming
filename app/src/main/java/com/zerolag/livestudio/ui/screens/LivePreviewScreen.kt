@@ -48,6 +48,8 @@ import com.zerolag.livestudio.ui.components.AudioLevelMeter
 import com.zerolag.livestudio.ui.components.BottomNavBar
 import com.zerolag.livestudio.ui.components.KuGradientIconTile
 import com.zerolag.livestudio.ui.components.StudioHeader
+import com.zerolag.livestudio.ui.components.freshCard
+import com.zerolag.livestudio.ui.components.freshPrimaryButton
 import com.zerolag.livestudio.ui.components.kuAccentCard
 import com.zerolag.livestudio.ui.components.kuColorfulBorder
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
@@ -149,6 +151,7 @@ fun LivePreviewScreen(
             Spacer(modifier = Modifier.height(4.dp))
 
             val isColorful = KuTheme.isColorful
+            val isFresh = KuTheme.isFresh
             val stopBrush = remember(colors.liveRed, isColorful) {
                 if (isColorful) {
                     Brush.horizontalGradient(listOf(colors.liveRed, KuAccent.CORAL_ORANGE.end))
@@ -159,9 +162,16 @@ fun LivePreviewScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(stopBrush)
+                    .height(if (isFresh) 54.dp else 52.dp)
+                    .then(
+                        if (isFresh) {
+                            Modifier.freshPrimaryButton(colors.liveRed, cornerRadius = 16.dp)
+                        } else {
+                            Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(stopBrush)
+                        }
+                    )
                     .clickable(onClick = onStopLiveClick)
                     .testTag("stop_live_button"),
                 contentAlignment = Alignment.Center
@@ -513,17 +523,24 @@ private fun LiveUptimeBannerCard(
     errorMessage: String?
 ) {
     val colors = KuTheme.colors
+    val isFresh = KuTheme.isFresh
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .kuColorfulBorder(
-                if (streamState == StreamState.LIVE) KuAccent.PINK_ROSE else KuAccent.AMBER_GOLD,
-                cornerRadius = 16.dp
+            .then(
+                if (isFresh) {
+                    Modifier.freshCard(cornerRadius = 20.dp)
+                } else {
+                    Modifier.kuColorfulBorder(
+                        if (streamState == StreamState.LIVE) KuAccent.PINK_ROSE else KuAccent.AMBER_GOLD,
+                        cornerRadius = 16.dp
+                    )
+                }
             ),
         colors = CardDefaults.cardColors(
-            containerColor = if (streamState == StreamState.LIVE) colors.surface else colors.surfaceElevated
+            containerColor = if (isFresh) Color.Transparent else if (streamState == StreamState.LIVE) colors.surface else colors.surfaceElevated
         ),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(if (isFresh) 20.dp else 16.dp)
     ) {
         Column(
             modifier = Modifier
@@ -592,13 +609,17 @@ private fun LiveMicLevelCard(engine: RtmpStreamEngine) {
     val isInternalMuted by engine.isInternalMuted.collectAsStateWithLifecycle()
     val internalSilenceWarning by engine.internalUnexpectedSilenceWarning.collectAsStateWithLifecycle()
 
+    val isFresh = KuTheme.isFresh
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .kuColorfulBorder(KuAccent.EMERALD_TEAL, cornerRadius = 16.dp)
+            .then(
+                if (isFresh) Modifier.freshCard(cornerRadius = 20.dp)
+                else Modifier.kuColorfulBorder(KuAccent.EMERALD_TEAL, cornerRadius = 16.dp)
+            )
             .testTag("live_preview_mic_level"),
-        colors = CardDefaults.cardColors(containerColor = colors.surface),
-        shape = RoundedCornerShape(16.dp)
+        colors = CardDefaults.cardColors(containerColor = if (isFresh) Color.Transparent else colors.surface),
+        shape = RoundedCornerShape(if (isFresh) 20.dp else 16.dp)
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -687,12 +708,16 @@ private fun LiveDiagnosticsPanel(
     diagnostics: StreamDiagnostics
 ) {
     val colors = KuTheme.colors
+    val isFresh = KuTheme.isFresh
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .kuColorfulBorder(KuAccent.CYAN_BLUE, cornerRadius = 16.dp),
-        colors = CardDefaults.cardColors(containerColor = colors.surface),
-        shape = RoundedCornerShape(16.dp)
+            .then(
+                if (isFresh) Modifier.freshCard(cornerRadius = 20.dp)
+                else Modifier.kuColorfulBorder(KuAccent.CYAN_BLUE, cornerRadius = 16.dp)
+            ),
+        colors = CardDefaults.cardColors(containerColor = if (isFresh) Color.Transparent else colors.surface),
+        shape = RoundedCornerShape(if (isFresh) 20.dp else 16.dp)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
@@ -809,13 +834,14 @@ fun MetricCard(
 ) {
     val colors = KuTheme.colors
     val isColorful = KuTheme.isColorful
+    val isFresh = KuTheme.isFresh
     Card(
         modifier = modifier.kuAccentCard(accent, cornerRadius = 16.dp),
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
         shape = RoundedCornerShape(16.dp)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            if (isColorful) {
+            if (isColorful || isFresh) {
                 KuGradientIconTile(
                     icon = icon,
                     contentDescription = title,

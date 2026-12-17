@@ -114,13 +114,18 @@ fun RemoteLiveViewCard(
         }
     }
 
+    val isFresh = KuTheme.isFresh
+    val cardCorner = if (isFresh) 20.dp else 16.dp
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .kuColorfulBorder(KuAccent.CYAN_BLUE, cornerRadius = 16.dp)
+            .then(
+                if (isFresh) Modifier.freshCard(cornerRadius = cardCorner)
+                else Modifier.kuColorfulBorder(KuAccent.CYAN_BLUE, cornerRadius = cardCorner)
+            )
             .testTag("remote_live_view_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(cardCorner)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -163,7 +168,7 @@ fun RemoteLiveViewCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Switch(
+                KuSwitch(
                     checked = remoteEnabled,
                     onCheckedChange = { checked ->
                         RemoteControlServer.setRemoteEnabled(context, checked)
@@ -207,7 +212,7 @@ fun RemoteLiveViewCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Switch(
+                KuSwitch(
                     checked = allowRemoteStop,
                     onCheckedChange = { allowed ->
                         RemoteControlServer.setAllowRemoteStop(context, allowed)

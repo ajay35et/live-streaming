@@ -46,11 +46,15 @@ import com.zerolag.livestudio.data.models.CanvasMode
 import com.zerolag.livestudio.data.models.StreamProfileEntity
 import com.zerolag.livestudio.data.models.StreamState
 import com.zerolag.livestudio.ui.components.BottomNavBar
+import com.zerolag.livestudio.ui.components.FreshTile
 import com.zerolag.livestudio.ui.components.HomeDashboardSkeleton
 import com.zerolag.livestudio.ui.components.KuGradientIconTile
 import com.zerolag.livestudio.ui.components.KuSectionLabel
 import com.zerolag.livestudio.ui.components.StudioHeader
+import com.zerolag.livestudio.ui.components.freshCard
+import com.zerolag.livestudio.ui.components.freshPrimaryButton
 import com.zerolag.livestudio.ui.components.kuAccentCard
+import com.zerolag.livestudio.ui.components.kuAccentToFreshColor
 import com.zerolag.livestudio.ui.components.kuColorfulBorder
 import com.zerolag.livestudio.ui.components.kuPressScale
 import com.zerolag.livestudio.ui.components.kuPrimaryCtaBrush
@@ -130,18 +134,22 @@ fun HomeDashboardScreen(
                         "New update available"
                     }
                     val isBannerColorful = KuTheme.isColorful
-                    val updateBannerBrush = remember(isBannerColorful, colors.liveRed) {
-                        if (isBannerColorful) {
-                            Brush.horizontalGradient(listOf(Color(0xFFF43F5E), Color(0xFFFB923C)))
-                        } else {
-                            Brush.horizontalGradient(listOf(colors.liveRed, colors.liveRed))
+                    val isBannerFresh = KuTheme.isFresh
+                    val updateBannerBrush = remember(isBannerColorful, isBannerFresh, colors.liveRed, colors.freshPink) {
+                        when {
+                            isBannerFresh -> Brush.horizontalGradient(listOf(colors.freshPink, colors.freshPink))
+                            isBannerColorful -> Brush.horizontalGradient(listOf(Color(0xFFF43F5E), Color(0xFFFB923C)))
+                            else -> Brush.horizontalGradient(listOf(colors.liveRed, colors.liveRed))
                         }
                     }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .background(updateBannerBrush)
+                            .then(
+                                if (isBannerFresh) Modifier.background(colors.freshPink)
+                                else Modifier.background(updateBannerBrush)
+                            )
                             .clickable(onClick = onUpdateBannerClick)
                             .windowInsetsPadding(kuSafeScreenInsets().only(WindowInsetsSides.Horizontal))
                             .padding(horizontal = 16.dp, vertical = 10.dp)
@@ -185,6 +193,7 @@ fun HomeDashboardScreen(
                 streamState == StreamState.RECONNECTING ||
                 streamState == StreamState.ERROR
             val isColorful = KuTheme.isColorful
+            val isFresh = KuTheme.isFresh
             val primaryGradient = remember(colors.primary, colors.secondary, isColorful) {
                 if (isColorful) {
                     kuPrimaryCtaBrush()
@@ -218,12 +227,16 @@ fun HomeDashboardScreen(
             ) {
                 // Hero Start Live Card
                 item(key = "main_action_card") {
+                    val heroCorner = if (isFresh) 20.dp else 22.dp
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .kuColorfulBorder(KuAccent.PURPLE_MAGENTA, cornerRadius = 22.dp),
+                            .then(
+                                if (isFresh) Modifier.freshCard(cornerRadius = heroCorner)
+                                else Modifier.kuColorfulBorder(KuAccent.PURPLE_MAGENTA, cornerRadius = heroCorner)
+                            ),
                         colors = CardDefaults.cardColors(containerColor = colors.surface),
-                        shape = RoundedCornerShape(22.dp)
+                        shape = RoundedCornerShape(heroCorner)
                     ) {
                         Column(
                             modifier = Modifier
@@ -238,7 +251,8 @@ fun HomeDashboardScreen(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -265,8 +279,12 @@ fun HomeDashboardScreen(
                                             else -> "Ready to Stream"
                                         },
                                         color = colors.textPrimary,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
+                                        style = if (isFresh) {
+                                            MaterialTheme.typography.headlineSmall
+                                        } else {
+                                            MaterialTheme.typography.titleSmall
+                                        },
+                                        fontWeight = if (isFresh) FontWeight.ExtraBold else FontWeight.Bold
                                     )
                                 }
 
@@ -276,22 +294,35 @@ fun HomeDashboardScreen(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .clip(RoundedCornerShape(if (isFresh) 999.dp else 8.dp))
                                             .background(
-                                                if (activeCanvasMode == CanvasMode.VERTICAL) colors.primary.copy(alpha = 0.18f)
-                                                else colors.surfaceElevated
+                                                when {
+                                                    isFresh -> colors.surfaceElevated
+                                                    activeCanvasMode == CanvasMode.VERTICAL -> colors.primary.copy(alpha = 0.18f)
+                                                    else -> colors.surfaceElevated
+                                                }
                                             )
-                                            .border(
-                                                width = 1.dp,
-                                                color = if (activeCanvasMode == CanvasMode.VERTICAL) colors.primary else colors.border,
-                                                shape = RoundedCornerShape(8.dp)
+                                            .then(
+                                                if (isFresh) {
+                                                    Modifier
+                                                } else {
+                                                    Modifier.border(
+                                                        width = 1.dp,
+                                                        color = if (activeCanvasMode == CanvasMode.VERTICAL) colors.primary else colors.border,
+                                                        shape = RoundedCornerShape(8.dp)
+                                                    )
+                                                }
                                             )
                                             .padding(horizontal = 8.dp, vertical = 3.dp)
                                             .testTag("home_canvas_mode_badge")
                                     ) {
                                         Text(
                                             text = activeCanvasMode.badgeLabel,
-                                            color = if (activeCanvasMode == CanvasMode.VERTICAL) colors.primary else colors.textMuted,
+                                            color = when {
+                                                isFresh && activeCanvasMode == CanvasMode.VERTICAL -> colors.freshPurple
+                                                activeCanvasMode == CanvasMode.VERTICAL -> colors.primary
+                                                else -> colors.textMuted
+                                            },
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1
@@ -303,13 +334,16 @@ fun HomeDashboardScreen(
                                     val profileBitrate = formatBitrate(selectedProfile?.videoBitrateKbps ?: 4500)
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(RoundedCornerShape(if (isFresh) 999.dp else 10.dp))
                                             .background(
-                                                if (isColorful) KuAccent.CYAN_BLUE.softTint(colors.isDark)
-                                                else colors.accentSoft
+                                                when {
+                                                    isFresh -> colors.surfaceElevated
+                                                    isColorful -> KuAccent.CYAN_BLUE.softTint(colors.isDark)
+                                                    else -> colors.accentSoft
+                                                }
                                             )
                                             .then(
-                                                if (isColorful) {
+                                                if (!isFresh && isColorful) {
                                                     Modifier.border(
                                                         1.dp,
                                                         KuAccent.CYAN_BLUE.start.copy(alpha = 0.45f),
@@ -324,10 +358,10 @@ fun HomeDashboardScreen(
                                     ) {
                                         Text(
                                             text = "$profileRes • ${profileFps}fps • $profileBitrate",
-                                            color = if (isColorful) {
-                                                if (colors.isDark) KuAccent.CYAN_BLUE.start else KuAccent.CYAN_BLUE.end
-                                            } else {
-                                                colors.onAccentSoft
+                                            color = when {
+                                                isFresh -> colors.freshPurple
+                                                isColorful -> if (colors.isDark) KuAccent.CYAN_BLUE.start else KuAccent.CYAN_BLUE.end
+                                                else -> colors.onAccentSoft
                                             },
                                             style = KuMonoMetricStyle.copy(fontSize = 11.sp)
                                         )
@@ -336,20 +370,33 @@ fun HomeDashboardScreen(
                             }
 
                             val buttonInteraction = remember { MutableInteractionSource() }
+                            val freshCtaColor = when {
+                                !isActionEnabled -> colors.surfaceElevated
+                                isLiveOrReconnecting -> colors.liveRed
+                                else -> colors.freshPink
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(54.dp)
                                     .kuPressScale(buttonInteraction)
                                     .then(
-                                        if (isColorful && isActionEnabled && !isLiveOrReconnecting && !KuTheme.reducedMotion) {
-                                            Modifier.shadow(10.dp, RoundedCornerShape(15.dp), clip = false)
-                                        } else {
-                                            Modifier
+                                        when {
+                                            isFresh -> Modifier.freshPrimaryButton(
+                                                color = freshCtaColor,
+                                                cornerRadius = 16.dp,
+                                                enabled = isActionEnabled
+                                            )
+                                            isColorful && isActionEnabled && !isLiveOrReconnecting && !KuTheme.reducedMotion ->
+                                                Modifier
+                                                    .shadow(10.dp, RoundedCornerShape(15.dp), clip = false)
+                                                    .clip(RoundedCornerShape(15.dp))
+                                                    .background(ctaBrush)
+                                            else -> Modifier
+                                                .clip(RoundedCornerShape(15.dp))
+                                                .background(ctaBrush)
                                         }
                                     )
-                                    .clip(RoundedCornerShape(15.dp))
-                                    .background(ctaBrush)
                                     .clickable(
                                         enabled = isActionEnabled,
                                         interactionSource = buttonInteraction,
@@ -405,21 +452,29 @@ fun HomeDashboardScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp),
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = if (isColorful) {
-                                        androidx.compose.foundation.BorderStroke(
+                                    shape = RoundedCornerShape(if (isFresh) 50 else 12),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = if (isFresh) colors.surfaceElevated else Color.Transparent
+                                    ),
+                                    border = when {
+                                        isFresh && !colors.isDark -> null
+                                        isFresh -> androidx.compose.foundation.BorderStroke(1.dp, colors.border)
+                                        isColorful -> androidx.compose.foundation.BorderStroke(
                                             1.dp,
                                             KuAccent.CYAN_BLUE.start.copy(alpha = 0.55f)
                                         )
-                                    } else {
-                                        ButtonDefaults.outlinedButtonBorder(enabled = true)
+                                        else -> ButtonDefaults.outlinedButtonBorder(enabled = true)
                                     },
                                     contentPadding = PaddingValues(horizontal = 10.dp)
                                 ) {
                                     Icon(
                                         Icons.Rounded.Dns,
                                         contentDescription = null,
-                                        tint = if (isColorful) KuAccent.CYAN_BLUE.start else colors.primary,
+                                        tint = when {
+                                            isFresh -> colors.freshBlue
+                                            isColorful -> KuAccent.CYAN_BLUE.start
+                                            else -> colors.primary
+                                        },
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -437,21 +492,29 @@ fun HomeDashboardScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp),
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = if (isColorful) {
-                                        androidx.compose.foundation.BorderStroke(
+                                    shape = RoundedCornerShape(if (isFresh) 50 else 12),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = if (isFresh) colors.surfaceElevated else Color.Transparent
+                                    ),
+                                    border = when {
+                                        isFresh && !colors.isDark -> null
+                                        isFresh -> androidx.compose.foundation.BorderStroke(1.dp, colors.border)
+                                        isColorful -> androidx.compose.foundation.BorderStroke(
                                             1.dp,
                                             KuAccent.PURPLE_MAGENTA.start.copy(alpha = 0.55f)
                                         )
-                                    } else {
-                                        ButtonDefaults.outlinedButtonBorder(enabled = true)
+                                        else -> ButtonDefaults.outlinedButtonBorder(enabled = true)
                                     },
                                     contentPadding = PaddingValues(horizontal = 10.dp)
                                 ) {
                                     Icon(
                                         Icons.Rounded.HighQuality,
                                         contentDescription = null,
-                                        tint = if (isColorful) KuAccent.PURPLE_MAGENTA.start else colors.primary,
+                                        tint = when {
+                                            isFresh -> colors.freshOrange
+                                            isColorful -> KuAccent.PURPLE_MAGENTA.start
+                                            else -> colors.primary
+                                        },
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -645,6 +708,19 @@ fun StudioToolCard(
     val colors = KuTheme.colors
     val isColorful = KuTheme.isColorful
     val resolvedAccent = accent ?: KuAccent.PURPLE_MAGENTA
+    if (KuTheme.isFresh) {
+        FreshTile(
+            color = kuAccentToFreshColor(resolvedAccent, colors),
+            icon = icon,
+            title = title,
+            subtitle = subtitle,
+            onClick = onClick,
+            modifier = modifier,
+            badgeText = badgeText?.takeIf { it.isNotBlank() },
+            badgeTag = badgeText?.takeIf { it.isNotBlank() }?.let { "studio_tool_card_badge_${title.lowercase()}" }
+        )
+        return
+    }
     val interaction = remember { MutableInteractionSource() }
     Card(
         modifier = modifier

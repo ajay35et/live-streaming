@@ -84,13 +84,18 @@ fun SupportReportCard(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val isFresh = KuTheme.isFresh
+    val cardCorner = if (isFresh) 20.dp else 16.dp
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .kuColorfulBorder(if (hasCrashOrIssue) KuAccent.CORAL_ORANGE else KuAccent.PURPLE_MAGENTA, cornerRadius = 16.dp)
+            .then(
+                if (isFresh) Modifier.freshCard(cornerRadius = cardCorner)
+                else Modifier.kuColorfulBorder(if (hasCrashOrIssue) KuAccent.CORAL_ORANGE else KuAccent.PURPLE_MAGENTA, cornerRadius = cardCorner)
+            )
             .testTag("support_report_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(cardCorner)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),

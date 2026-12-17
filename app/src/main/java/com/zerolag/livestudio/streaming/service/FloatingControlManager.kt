@@ -42,6 +42,7 @@ class FloatingControlManager private constructor(private val context: Context) {
 
         internal const val PANEL_WIDTH_DP = 172
         internal const val BUBBLE_SIZE_DP = 34
+        internal const val BUBBLE_RESTING_ALPHA = 0.40f
         private const val COLOR_PANEL_BG = "#E6141A2A"
         private const val COLOR_PANEL_BORDER = "#2B3654"
         private const val COLOR_SURFACE = "#1B2338"
@@ -310,26 +311,27 @@ class FloatingControlManager private constructor(private val context: Context) {
                 posY = posY.coerceIn(0, maxY)
 
                 val bubble = FrameLayout(context).apply {
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(Color.parseColor(COLOR_PANEL_BG))
-                        setStroke(dipToPx(2), Color.parseColor(COLOR_PURPLE))
-                    }
-                    alpha = 0.85f
+                    background = null
+                    alpha = BUBBLE_RESTING_ALPHA
                     elevation = 10f
                     clipToOutline = true
-                    outlineProvider = ViewOutlineProvider.BACKGROUND
+                    outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(view: View, outline: android.graphics.Outline) {
+                            outline.setOval(0, 0, view.width, view.height)
+                        }
+                    }
                 }
 
                 val bubbleIcon = ImageView(context).apply {
-                    setImageDrawable(tintedIconDrawable(R.drawable.ic_fp_layers, COLOR_TEXT_PRIMARY, iconDp = 15))
-                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    setImageDrawable(ContextCompat.getDrawable(context, R.mipmap.ic_launcher_round))
+                    scaleType = ImageView.ScaleType.CENTER_CROP
                 }
                 bubble.addView(
                     bubbleIcon,
-                    FrameLayout.LayoutParams(dipToPx(15), dipToPx(15), Gravity.CENTER).apply {
-                        bottomMargin = dipToPx(3)
-                    }
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
                 )
 
                 val bubbleMicProgress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -399,7 +401,7 @@ class FloatingControlManager private constructor(private val context: Context) {
                                 if (!isDragging) {
                                     togglePanel()
                                 } else {
-                                    bubble.alpha = 0.72f
+                                    bubble.alpha = if (isPanelOpen) 1.0f else BUBBLE_RESTING_ALPHA
                                     val (curW, _) = getRealScreenSize()
                                     val midX = curW / 2
                                     val targetX = if (bubbleParams.x + (bubbleSize / 2) < midX) 0 else (curW - bubbleSize).coerceAtLeast(0)
@@ -414,6 +416,10 @@ class FloatingControlManager private constructor(private val context: Context) {
                                         Log.e(TAG, "Error snapping bubble: ${e.message}", e)
                                     }
                                 }
+                                true
+                            }
+                            MotionEvent.ACTION_CANCEL -> {
+                                bubble.alpha = if (isPanelOpen) 1.0f else BUBBLE_RESTING_ALPHA
                                 true
                             }
                             else -> false
@@ -1111,7 +1117,7 @@ class FloatingControlManager private constructor(private val context: Context) {
             panelStateObserverJob?.cancel()
             panelStateObserverJob = null
             inactivityHandler.removeCallbacks(inactivityRunnable)
-            bubbleView?.alpha = 0.72f
+            bubbleView?.alpha = BUBBLE_RESTING_ALPHA
             try {
                 panelView?.let { windowManager.removeView(it) }
             } catch (e: Exception) {

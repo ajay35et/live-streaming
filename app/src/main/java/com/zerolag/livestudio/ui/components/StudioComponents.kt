@@ -10,6 +10,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -30,12 +31,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -84,11 +87,12 @@ fun KuBrandMark(
 ) {
     val colors = KuTheme.colors
     val isColorful = KuTheme.isColorful
-    val gradient = remember(colors.primary, colors.secondary, isColorful) {
-        if (isColorful) {
-            Brush.linearGradient(listOf(KuCtaPink, KuCtaPurple))
-        } else {
-            Brush.linearGradient(listOf(colors.secondary, colors.primary))
+    val isFresh = KuTheme.isFresh
+    val gradient = remember(colors.primary, colors.secondary, colors.freshPurple, isColorful, isFresh) {
+        when {
+            isFresh -> Brush.linearGradient(listOf(colors.freshPurple, colors.freshPurple))
+            isColorful -> Brush.linearGradient(listOf(KuCtaPink, KuCtaPurple))
+            else -> Brush.linearGradient(listOf(colors.secondary, colors.primary))
         }
     }
     Box(
@@ -115,36 +119,64 @@ fun KuSectionLabel(
 ) {
     val colors = KuTheme.colors
     val isColorful = KuTheme.isColorful
-    if (isColorful && accent != null) {
-        Row(
-            modifier = modifier,
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .height(14.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(rememberKuAccentBrush(accent))
-            )
+    val isFresh = KuTheme.isFresh
+    when {
+        isFresh -> {
+            Row(
+                modifier = modifier,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (accent != null) {
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(kuAccentToFreshColor(accent, colors))
+                    )
+                }
+                Text(
+                    text = title,
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.8.sp
+                )
+            }
+        }
+        isColorful && accent != null -> {
+            Row(
+                modifier = modifier,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(4.dp)
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(rememberKuAccentBrush(accent))
+                )
+                Text(
+                    text = title,
+                    color = accent.start,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.8.sp
+                )
+            }
+        }
+        else -> {
             Text(
                 text = title,
-                color = accent.start,
+                color = colors.textMuted,
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 0.8.sp
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp,
+                modifier = modifier
             )
         }
-    } else {
-        Text(
-            text = title,
-            color = colors.textMuted,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.8.sp,
-            modifier = modifier
-        )
     }
 }
 
@@ -169,6 +201,169 @@ fun BottomNavBar(
 ) {
     val colors = KuTheme.colors
     val isColorful = KuTheme.isColorful
+    val isFresh = KuTheme.isFresh
+    if (isFresh) {
+        val barShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color.Transparent)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .then(
+                        if (!colors.isDark) {
+                            Modifier.shadow(
+                                elevation = 14.dp,
+                                shape = barShape,
+                                clip = false,
+                                spotColor = colors.freshPurple.copy(alpha = 0.16f),
+                                ambientColor = colors.freshPurple.copy(alpha = 0.10f)
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .then(
+                        if (colors.isDark) {
+                            Modifier.border(1.dp, colors.border, barShape)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .testTag("bottom_nav_bar"),
+                shape = barShape,
+                color = colors.surface
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(kuBottomBarInsets())
+                        .heightIn(min = 80.dp)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BOTTOM_NAV_ITEMS.forEach { (route, label, icon) ->
+                        val isSelected = currentRoute == route
+                        if (route == "live") {
+                            // Reserve slot width in the bar while raised pink circle floats cleanly above
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { if (!isSelected) onNavigate(route) }
+                                    .padding(top = 34.dp, bottom = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (isSelected) colors.freshPink else colors.textMuted,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        } else {
+                            val itemColor = if (isSelected) colors.freshPurple else colors.textMuted
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { if (!isSelected) onNavigate(route) }
+                                    .padding(vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = label,
+                                    tint = itemColor,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                                Text(
+                                    text = label,
+                                    color = itemColor,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Raised 56dp round freshPink Live button lifted above the bar
+            val liveIndex = BOTTOM_NAV_ITEMS.indexOfFirst { it.route == "live" }
+            val liveSelected = currentRoute == "live"
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(kuBottomBarInsets())
+                    .padding(horizontal = 8.dp)
+                    .align(Alignment.TopCenter),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                BOTTOM_NAV_ITEMS.forEachIndexed { idx, item ->
+                    if (idx == liveIndex) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .offset(y = (-24).dp),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(66.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.background),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .then(
+                                            if (!colors.isDark) {
+                                                Modifier.shadow(
+                                                    elevation = 10.dp,
+                                                    shape = CircleShape,
+                                                    clip = false,
+                                                    spotColor = colors.freshPink.copy(alpha = 0.45f),
+                                                    ambientColor = colors.freshPink.copy(alpha = 0.28f)
+                                                )
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .clip(CircleShape)
+                                        .background(colors.freshPink)
+                                        .clickable { if (!liveSelected) onNavigate(item.route) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = item.label,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+        return
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -289,6 +484,7 @@ fun StudioHeader(
         StreamState.IDLE, StreamState.ENDING -> "READY"
     }
 
+    val isFresh = KuTheme.isFresh
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -329,14 +525,36 @@ fun StudioHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val freshChipBg = when {
+                isLive -> colors.freshPink.copy(alpha = 0.14f)
+                streamState == StreamState.IDLE || streamState == StreamState.ENDING -> colors.freshGreen.copy(alpha = 0.14f)
+                else -> colors.freshOrange.copy(alpha = 0.16f)
+            }
+            val freshChipText = when {
+                isLive -> colors.freshPink
+                streamState == StreamState.IDLE || streamState == StreamState.ENDING -> colors.freshGreen
+                else -> colors.freshOrange
+            }
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(20.dp))
-                    .background(if (isLive) colors.liveRed.copy(alpha = 0.14f) else colors.surface)
-                    .border(
-                        width = 1.dp,
-                        color = if (isLive) colors.liveRed.copy(alpha = 0.55f) else colors.border,
-                        shape = RoundedCornerShape(20.dp)
+                    .background(
+                        when {
+                            isFresh -> freshChipBg
+                            isLive -> colors.liveRed.copy(alpha = 0.14f)
+                            else -> colors.surface
+                        }
+                    )
+                    .then(
+                        if (isFresh) {
+                            Modifier
+                        } else {
+                            Modifier.border(
+                                width = 1.dp,
+                                color = if (isLive) colors.liveRed.copy(alpha = 0.55f) else colors.border,
+                                shape = RoundedCornerShape(20.dp)
+                            )
+                        }
                     )
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -351,7 +569,11 @@ fun StudioHeader(
                 )
                 Text(
                     text = statusText,
-                    color = if (isLive) colors.liveRed else colors.textPrimary,
+                    color = when {
+                        isFresh -> freshChipText
+                        isLive -> colors.liveRed
+                        else -> colors.textPrimary
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -361,13 +583,20 @@ fun StudioHeader(
                 onClick = onSettingsClick,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .clip(CircleShape)
-                    .background(colors.surface)
                     .then(
-                        if (KuTheme.isColorful) {
-                            Modifier.kuColorfulBorder(KuAccent.AMBER_GOLD, cornerRadius = 50.dp)
+                        if (isFresh) {
+                            Modifier.freshCard(cornerRadius = 50.dp)
                         } else {
-                            Modifier.border(1.dp, colors.border, CircleShape)
+                            Modifier
+                                .clip(CircleShape)
+                                .background(colors.surface)
+                                .then(
+                                    if (KuTheme.isColorful) {
+                                        Modifier.kuColorfulBorder(KuAccent.AMBER_GOLD, cornerRadius = 50.dp)
+                                    } else {
+                                        Modifier.border(1.dp, colors.border, CircleShape)
+                                    }
+                                )
                         }
                     )
                     .testTag("header_settings_button")
@@ -375,7 +604,11 @@ fun StudioHeader(
                 Icon(
                     imageVector = Icons.Rounded.Settings,
                     contentDescription = "Settings",
-                    tint = if (KuTheme.isColorful) KuAccent.AMBER_GOLD.start else colors.textPrimary,
+                    tint = when {
+                        isFresh -> colors.freshPurple
+                        KuTheme.isColorful -> KuAccent.AMBER_GOLD.start
+                        else -> colors.textPrimary
+                    },
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -414,36 +647,66 @@ fun AudioLevelMeter(
             )
         }
         Spacer(modifier = Modifier.height(6.dp))
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(8.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(colors.surfaceElevated)
-        ) {
-            val isColorful = KuTheme.isColorful
-            val meterBrush = remember(colors.primary, colors.warningOrange, animatedLevel, isColorful) {
-                if (isColorful) {
-                    Brush.horizontalGradient(
-                        listOf(
-                            Color(0xFF10B981),
-                            Color(0xFF84CC16),
-                            Color(0xFFF59E0B),
-                            Color(0xFFEF4444)
-                        )
+        val isFresh = KuTheme.isFresh
+        if (isFresh) {
+            val segments = 10
+            val accentColor = if (label.contains("Mic", ignoreCase = true)) colors.freshPink else colors.freshBlue
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                for (i in 0 until segments) {
+                    val threshold = (i + 1).toFloat() / segments.toFloat()
+                    val lit = animatedLevel >= threshold - (0.5f / segments.toFloat()) && animatedLevel > 0.01f
+                    val segColor = when {
+                        !lit -> colors.surfaceElevated
+                        threshold > 0.85f -> colors.liveRed
+                        threshold > 0.72f -> colors.freshOrange
+                        else -> accentColor
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(segColor)
                     )
-                } else {
-                    val solid = if (animatedLevel > 0.85f) colors.warningOrange else colors.primary
-                    Brush.horizontalGradient(listOf(solid, solid))
                 }
             }
+        } else {
             Box(
                 modifier = Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(animatedLevel)
+                    .fillMaxWidth()
+                    .height(8.dp)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(meterBrush)
-            )
+                    .background(colors.surfaceElevated)
+            ) {
+                val isColorful = KuTheme.isColorful
+                val meterBrush = remember(colors.primary, colors.warningOrange, animatedLevel, isColorful) {
+                    if (isColorful) {
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color(0xFF10B981),
+                                Color(0xFF84CC16),
+                                Color(0xFFF59E0B),
+                                Color(0xFFEF4444)
+                            )
+                        )
+                    } else {
+                        val solid = if (animatedLevel > 0.85f) colors.warningOrange else colors.primary
+                        Brush.horizontalGradient(listOf(solid, solid))
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(animatedLevel)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(meterBrush)
+                )
+            }
         }
     }
 }

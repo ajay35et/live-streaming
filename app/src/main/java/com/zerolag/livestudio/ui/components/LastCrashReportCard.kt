@@ -108,13 +108,18 @@ fun LastCrashReportCard(
     val hasLog = crashLog.isNotBlank()
     val hasAnyCrashData = hasFiles || hasLog
 
+    val isFresh = KuTheme.isFresh
+    val cardCorner = if (isFresh) 20.dp else 16.dp
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .kuColorfulBorder(if (hasAnyCrashData) KuAccent.CORAL_ORANGE else KuAccent.PINK_ROSE, cornerRadius = 16.dp)
+            .then(
+                if (isFresh) Modifier.freshCard(cornerRadius = cardCorner)
+                else Modifier.kuColorfulBorder(if (hasAnyCrashData) KuAccent.CORAL_ORANGE else KuAccent.PINK_ROSE, cornerRadius = cardCorner)
+            )
             .testTag("last_crash_report_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(cardCorner)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),

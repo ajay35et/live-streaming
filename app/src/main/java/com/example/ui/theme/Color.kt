@@ -82,6 +82,16 @@ enum class KuAccent(
     )
 }
 
+// FRESH Flat Style Palette Tokens (no gradients)
+val KuFreshPurple = Color(0xFF6A2FB4)
+val KuFreshDarkHeaderPurple = Color(0xFF4A238A)
+val KuFreshPurpleSoft = Color(0xFF8A4FE0)
+val KuFreshOrange = Color(0xFFFF8947)
+val KuFreshBlue = Color(0xFF13B6F4)
+val KuFreshPink = Color(0xFFF2127F)
+val KuFreshYellow = Color(0xFFFFC93C)
+val KuFreshGreen = Color(0xFF22C55E)
+
 enum class KuThemeMode(val id: String, val label: String) {
     SYSTEM("SYSTEM", "System"),
     LIGHT("LIGHT", "Light"),
@@ -114,7 +124,15 @@ data class KuColors(
     val shimmerHighlight: Color,
     val onPrimary: Color = Color.White,
     val screenLookContainer: Color = Color(0xFF211642),
-    val screenLookBorder: Color = Color(0xFF5D3FD3)
+    val screenLookBorder: Color = Color(0xFF5D3FD3),
+    val freshPurple: Color = KuFreshPurple,
+    val freshHeaderPurple: Color = if (isDark) KuFreshDarkHeaderPurple else KuFreshPurple,
+    val freshPurpleSoft: Color = KuFreshPurpleSoft,
+    val freshOrange: Color = KuFreshOrange,
+    val freshBlue: Color = KuFreshBlue,
+    val freshPink: Color = KuFreshPink,
+    val freshYellow: Color = KuFreshYellow,
+    val freshGreen: Color = KuFreshGreen
 )
 
 val LightKuColors = KuColors(
@@ -171,4 +189,62 @@ val AmoledKuColors = DarkKuColors.copy(
     shimmerHighlight = Color(0xFF242E49),
     screenLookContainer = Color(0xFF1A1036),
     screenLookBorder = Color(0xFF5D3FD3)
+)
+
+val FreshLightKuColors = KuColors(
+    isDark = false,
+    isAmoled = false,
+    primary = KuFreshPurple,
+    secondary = KuFreshPurpleSoft,
+    accentSoft = Color(0xFFEFE8FB),
+    onAccentSoft = KuFreshPurple,
+    background = Color(0xFFF1F2F8),
+    surface = Color(0xFFFFFFFF),
+    surfaceElevated = Color(0xFFEFEDF8),
+    border = Color(0xFFE6E3F2),
+    textPrimary = Color(0xFF1A1530),
+    textMuted = Color(0xFF8B88A0),
+    success = KuFreshGreen,
+    liveRed = KuLiveRed,
+    warningOrange = KuFreshOrange,
+    shimmerBase = Color(0xFFE7E4F3),
+    shimmerHighlight = Color(0xFFF7F6FC),
+    screenLookContainer = Color(0xFFEFE8FB),
+    screenLookBorder = KuFreshPurple,
+    freshHeaderPurple = KuFreshPurple
+)
+
+val FreshDarkKuColors = KuColors(
+    isDark = true,
+    isAmoled = false,
+    primary = KuFreshPurple,
+    secondary = KuFreshPurpleSoft,
+    accentSoft = Color(0xFF2F2A4D),
+    onAccentSoft = Color(0xFFF4F2FF),
+    background = Color(0xFF12101F),
+    surface = Color(0xFF1C1930),
+    surfaceElevated = Color(0xFF26223D),
+    border = Color(0xFF322E4D),
+    textPrimary = Color(0xFFF4F2FF),
+    textMuted = Color(0xFFA09CB8),
+    success = KuFreshGreen,
+    liveRed = KuLiveRed,
+    warningOrange = KuFreshOrange,
+    shimmerBase = Color(0xFF26223D),
+    shimmerHighlight = Color(0xFF352F54),
+    screenLookContainer = Color(0xFF26223D),
+    screenLookBorder = KuFreshPurpleSoft,
+    freshHeaderPurple = KuFreshDarkHeaderPurple
+)
+
+val FreshAmoledKuColors = FreshDarkKuColors.copy(
+    isAmoled = true,
+    background = Color(0xFF000000),
+    surface = Color(0xFF0B0B12),
+    surfaceElevated = Color(0xFF15131F),
+    border = Color(0xFF1F1C30),
+    shimmerBase = Color(0xFF15131F),
+    shimmerHighlight = Color(0xFF26223D),
+    screenLookContainer = Color(0xFF15131F),
+    freshHeaderPurple = KuFreshDarkHeaderPurple
 )

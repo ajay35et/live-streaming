@@ -181,13 +181,18 @@ fun PauseScreenCard(
         }
     }
 
+    val isFresh = KuTheme.isFresh
+    val cardCorner = if (isFresh) 20.dp else 16.dp
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .kuColorfulBorder(KuAccent.PINK_ROSE, cornerRadius = 16.dp)
+            .then(
+                if (isFresh) Modifier.freshCard(cornerRadius = cardCorner)
+                else Modifier.kuColorfulBorder(KuAccent.PINK_ROSE, cornerRadius = cardCorner)
+            )
             .testTag("pause_screen_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(cardCorner)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -305,8 +310,14 @@ fun PauseScreenCard(
                     },
                     label = { Text("Crop", fontSize = 12.sp) },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = colors.primary,
+                        containerColor = if (isFresh) colors.surfaceElevated else Color.Unspecified,
+                        labelColor = if (isFresh) colors.textMuted else Color.Unspecified,
+                        selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
                         selectedLabelColor = Color.White
+                    ),
+                    border = if (isFresh) null else FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = scaleMode == ScreenScaleMode.CROP
                     ),
                     modifier = Modifier.testTag("pause_screen_scale_crop")
                 )
@@ -320,8 +331,14 @@ fun PauseScreenCard(
                     },
                     label = { Text("Fit", fontSize = 12.sp) },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = colors.primary,
+                        containerColor = if (isFresh) colors.surfaceElevated else Color.Unspecified,
+                        labelColor = if (isFresh) colors.textMuted else Color.Unspecified,
+                        selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
                         selectedLabelColor = Color.White
+                    ),
+                    border = if (isFresh) null else FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = scaleMode == ScreenScaleMode.FIT
                     ),
                     modifier = Modifier.testTag("pause_screen_scale_fit")
                 )
