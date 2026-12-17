@@ -14,6 +14,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Brush
+import com.example.ui.theme.KuAccent
 import com.example.ui.theme.KuTheme
 import com.zerolag.livestudio.ui.components.HomeDashboardSkeleton
 import com.zerolag.livestudio.ui.components.KuBrandMark
@@ -35,32 +37,50 @@ fun SplashScreen(
 
     Scaffold(
         topBar = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colors.background)
-                    .windowInsetsPadding(kuTopBarInsets())
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Column(modifier = Modifier.fillMaxWidth().background(colors.background)) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.background)
+                        .windowInsetsPadding(kuTopBarInsets())
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    KuBrandMark(size = 36.dp)
-                    Column {
-                        Text(
-                            text = "KU LIVE",
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 16.sp,
-                            letterSpacing = 0.6.sp
-                        )
-                        SkeletonBox(modifier = Modifier.width(88.dp).height(10.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        KuBrandMark(size = 36.dp)
+                        Column {
+                            Text(
+                                text = "KU LIVE",
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 16.sp,
+                                letterSpacing = 0.6.sp
+                            )
+                            SkeletonBox(modifier = Modifier.width(88.dp).height(10.dp))
+                        }
                     }
+                    SkeletonBox(modifier = Modifier.width(68.dp).height(26.dp), shape = RoundedCornerShape(13.dp))
                 }
-                SkeletonBox(modifier = Modifier.width(68.dp).height(26.dp), shape = RoundedCornerShape(13.dp))
+                if (KuTheme.isColorful) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        KuAccent.PINK_ROSE.start,
+                                        KuAccent.PURPLE_MAGENTA.end,
+                                        KuAccent.CYAN_BLUE.start
+                                    )
+                                )
+                            )
+                    )
+                }
             }
         },
         bottomBar = {

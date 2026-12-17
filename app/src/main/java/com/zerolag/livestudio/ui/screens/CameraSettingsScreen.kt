@@ -17,14 +17,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.KuAccent
 import com.example.ui.theme.KuTheme
 import com.zerolag.livestudio.data.models.CameraShape
 import com.zerolag.livestudio.ui.components.KuSectionLabel
+import com.zerolag.livestudio.ui.components.kuAccentCard
+import com.zerolag.livestudio.ui.components.kuPrimaryCtaBrush
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
 import com.zerolag.livestudio.ui.components.kuTopBarInsets
 
@@ -64,7 +68,8 @@ fun CameraSettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            KuSectionLabel(title = "CAMERA FRAME SHAPE")
+            val isColorful = KuTheme.isColorful
+            KuSectionLabel(title = "CAMERA FRAME SHAPE", accent = KuAccent.PURPLE_MAGENTA)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -73,14 +78,9 @@ fun CameraSettingsScreen(
                 Card(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .border(
-                            width = if (selectedShape == CameraShape.CIRCULAR) 1.5.dp else 1.dp,
-                            color = if (selectedShape == CameraShape.CIRCULAR) colors.primary else colors.border,
-                            shape = RoundedCornerShape(16.dp)
-                        )
+                        .kuAccentCard(KuAccent.PURPLE_MAGENTA, cornerRadius = 16.dp, selected = selectedShape == CameraShape.CIRCULAR)
                         .clickable { selectedShape = CameraShape.CIRCULAR },
-                    colors = CardDefaults.cardColors(containerColor = colors.surface),
+                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
                     shape = RoundedCornerShape(16.dp)
                 ) {
                     Column(
@@ -88,7 +88,13 @@ fun CameraSettingsScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Box(
-                            modifier = Modifier.size(40.dp).clip(CircleShape).background(colors.primary)
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .then(
+                                    if (isColorful) Modifier.background(kuPrimaryCtaBrush())
+                                    else Modifier.background(colors.primary)
+                                )
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text("Circular Facecam", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -98,14 +104,9 @@ fun CameraSettingsScreen(
                 Card(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .border(
-                            width = if (selectedShape == CameraShape.RECTANGULAR) 1.5.dp else 1.dp,
-                            color = if (selectedShape == CameraShape.RECTANGULAR) colors.primary else colors.border,
-                            shape = RoundedCornerShape(16.dp)
-                        )
+                        .kuAccentCard(KuAccent.CYAN_BLUE, cornerRadius = 16.dp, selected = selectedShape == CameraShape.RECTANGULAR)
                         .clickable { selectedShape = CameraShape.RECTANGULAR },
-                    colors = CardDefaults.cardColors(containerColor = colors.surface),
+                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
                     shape = RoundedCornerShape(16.dp)
                 ) {
                     Column(
@@ -113,7 +114,13 @@ fun CameraSettingsScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Box(
-                            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).background(colors.secondary)
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .then(
+                                    if (isColorful) Modifier.background(Brush.linearGradient(listOf(KuAccent.CYAN_BLUE.start, KuAccent.CYAN_BLUE.end)))
+                                    else Modifier.background(colors.secondary)
+                                )
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text("Rectangular Box", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -121,7 +128,7 @@ fun CameraSettingsScreen(
                 }
             }
 
-            KuSectionLabel(title = "CAMERA SENSOR")
+            KuSectionLabel(title = "CAMERA SENSOR", accent = KuAccent.CYAN_BLUE)
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 FilterChip(
@@ -170,9 +177,13 @@ fun CameraSettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
+                    .then(
+                        if (isColorful) Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
+                        else Modifier
+                    )
                     .testTag("save_camera_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.primary,
+                    containerColor = if (isColorful) Color.Transparent else colors.primary,
                     contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(14.dp)
@@ -251,6 +262,7 @@ fun TextOverlayEditorScreen(
 
             Spacer(modifier = Modifier.weight(1f))
 
+            val isColorfulText = KuTheme.isColorful
             Button(
                 onClick = {
                     if (textContent.isNotEmpty()) {
@@ -261,9 +273,13 @@ fun TextOverlayEditorScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
+                    .then(
+                        if (isColorfulText) Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
+                        else Modifier
+                    )
                     .testTag("save_text_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.primary,
+                    containerColor = if (isColorfulText) Color.Transparent else colors.primary,
                     contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(14.dp)
@@ -338,6 +354,7 @@ fun BrowserSourceEditorScreen(
 
             Spacer(modifier = Modifier.weight(1f))
 
+            val isColorfulBrowser = KuTheme.isColorful
             Button(
                 onClick = {
                     val trimmed = webUrl.trim()
@@ -351,9 +368,13 @@ fun BrowserSourceEditorScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
+                    .then(
+                        if (isColorfulBrowser) Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
+                        else Modifier
+                    )
                     .testTag("save_browser_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.primary,
+                    containerColor = if (isColorfulBrowser) Color.Transparent else colors.primary,
                     contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(14.dp)

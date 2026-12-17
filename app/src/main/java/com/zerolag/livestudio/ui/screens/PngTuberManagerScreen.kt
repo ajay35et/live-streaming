@@ -59,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -68,10 +69,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.ui.theme.KuAccent
+import com.example.ui.theme.KuCtaPink
+import com.example.ui.theme.KuCtaPurple
 import com.example.ui.theme.KuTheme
 import com.zerolag.livestudio.data.models.PngTuberProfile
 import com.zerolag.livestudio.ui.components.KuSectionLabel
 import com.zerolag.livestudio.ui.components.PngTuberSlotPreview
+import com.zerolag.livestudio.ui.components.kuAccentCard
+import com.zerolag.livestudio.ui.components.kuColorfulBorder
+import com.zerolag.livestudio.ui.components.kuPrimaryCtaBrush
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
 import com.zerolag.livestudio.ui.components.kuTopBarInsets
 import com.zerolag.livestudio.util.MediaStorageUtil
@@ -138,13 +145,20 @@ fun PngTuberManagerScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(colors.accentSoft)
-                                .border(1.dp, colors.primary.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                                .then(
+                                    if (KuTheme.isColorful) {
+                                        Modifier.background(Brush.horizontalGradient(listOf(KuCtaPink, KuCtaPurple)))
+                                    } else {
+                                        Modifier
+                                            .background(colors.accentSoft)
+                                            .border(1.dp, colors.primary.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                                    }
+                                )
                                 .padding(horizontal = 8.dp, vertical = 2.dp)
                         ) {
                             Text(
                                 text = "BETA",
-                                color = colors.primary,
+                                color = if (KuTheme.isColorful) Color.White else colors.primary,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold
                             )
@@ -166,22 +180,37 @@ fun PngTuberManagerScreen(
                     }
                 },
                 actions = {
+                    val isColorful = KuTheme.isColorful
                     Button(
                         onClick = { showCreateDialog = true },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.primary,
+                            containerColor = if (isColorful) Color.Transparent else colors.primary,
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(0.dp),
                         modifier = Modifier
                             .padding(end = 8.dp)
                             .heightIn(min = 48.dp)
+                            .then(
+                                if (isColorful) {
+                                    Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(kuPrimaryCtaBrush())
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .testTag("pngtuber_create_button")
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Create", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Create", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
@@ -200,7 +229,7 @@ fun PngTuberManagerScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item(key = "header_section") {
-                KuSectionLabel(title = "AVATAR PROFILES")
+                KuSectionLabel(title = "AVATAR PROFILES", accent = KuAccent.AMBER_GOLD)
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = "Upload 4 expressions (idle, talking, blinking) and add any profile inside Studio.",
@@ -336,13 +365,18 @@ private fun PngTuberProfileRowCard(
     onDeleteClick: () -> Unit
 ) {
     val colors = KuTheme.colors
+    val cardAccent = if (profile.isBuiltInDefault) KuAccent.PURPLE_MAGENTA else KuAccent.AMBER_GOLD
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .kuAccentCard(cardAccent, cornerRadius = 18.dp, selected = profile.isBuiltInDefault && KuTheme.isColorful)
             .testTag("pngtuber_profile_card_${profile.id}"),
         shape = RoundedCornerShape(18.dp),
-        color = colors.surface,
-        border = BorderStroke(1.dp, if (profile.isBuiltInDefault) colors.primary.copy(alpha = 0.45f) else colors.border)
+        color = Color.Transparent,
+        border = if (KuTheme.isColorful) null else BorderStroke(
+            1.dp,
+            if (profile.isBuiltInDefault) colors.primary.copy(alpha = 0.45f) else colors.border
+        )
     ) {
         Row(
             modifier = Modifier
@@ -356,7 +390,7 @@ private fun PngTuberProfileRowCard(
                     .size(58.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(colors.surfaceElevated)
-                    .border(1.dp, colors.border, RoundedCornerShape(14.dp)),
+                    .kuColorfulBorder(cardAccent, cornerRadius = 14.dp),
                 contentAlignment = Alignment.Center
             ) {
                 PngTuberSlotPreview(
@@ -525,10 +559,11 @@ private fun PngTuberEditorDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .safeDrawingPadding()
+                .kuColorfulBorder(KuAccent.AMBER_GOLD, cornerRadius = 22.dp)
                 .testTag(dialogTag),
             shape = RoundedCornerShape(22.dp),
             color = colors.surface,
-            border = BorderStroke(1.dp, colors.border)
+            border = if (KuTheme.isColorful) null else BorderStroke(1.dp, colors.border)
         ) {
             Column(
                 modifier = Modifier

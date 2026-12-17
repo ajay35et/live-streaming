@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.theme.KuAccent
 import com.example.ui.theme.KuTheme
 import com.zerolag.livestudio.data.backup.BackupExportResult
 import com.zerolag.livestudio.data.backup.BackupImportMode
@@ -180,7 +181,7 @@ fun BackupExportCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .kuColorfulBorder(KuAccent.AMBER_GOLD, cornerRadius = 16.dp)
             .testTag("backup_export_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
         shape = RoundedCornerShape(16.dp)
@@ -195,11 +196,13 @@ fun BackupExportCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.SaveAlt,
+                    KuGradientIconTile(
+                        icon = Icons.Rounded.SaveAlt,
                         contentDescription = "Backup / Export",
-                        tint = colors.primary,
-                        modifier = Modifier.size(22.dp)
+                        accent = KuAccent.AMBER_GOLD,
+                        fallbackColor = colors.primary,
+                        size = 38.dp,
+                        iconSize = 20.dp
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {

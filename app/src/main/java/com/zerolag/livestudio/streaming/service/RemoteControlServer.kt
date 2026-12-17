@@ -140,10 +140,11 @@ class RemoteControlServer internal constructor(
             val uri = session.uri ?: "/"
             when {
                 session.method == Method.GET && uri == "/" -> {
+                    val uiStyle = StudioPreferences(context).getUiStyleSync().id
                     newFixedLengthResponse(
                         Response.Status.OK,
                         "text/html; charset=utf-8",
-                        buildRemoteControlHtml()
+                        buildRemoteControlHtml(uiStyle)
                     ).apply {
                         addHeader("Cache-Control", "no-store")
                     }
@@ -226,6 +227,7 @@ class RemoteControlServer internal constructor(
             .put("scenes", scenesArray)
             .put("activeSceneId", activeSceneId ?: JSONObject.NULL)
             .put("allowRemoteStop", allowRemoteStopProvider())
+            .put("uiStyle", StudioPreferences(context).getUiStyleSync().id)
 
         return jsonResponse(Response.Status.OK, payload)
     }

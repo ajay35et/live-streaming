@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.theme.KuAccent
 import com.example.ui.theme.KuMonoFontFamily
 import com.example.ui.theme.KuTheme
 import com.google.zxing.BarcodeFormat
@@ -116,7 +117,7 @@ fun RemoteLiveViewCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .kuColorfulBorder(KuAccent.CYAN_BLUE, cornerRadius = 16.dp)
             .testTag("remote_live_view_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
         shape = RoundedCornerShape(16.dp)
@@ -134,11 +135,13 @@ fun RemoteLiveViewCard(
                     },
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.WifiTethering,
+                KuGradientIconTile(
+                    icon = Icons.Rounded.WifiTethering,
                     contentDescription = "Remote Live View",
-                    tint = if (remoteEnabled && serverStatus.isRunning) colors.success else colors.primary,
-                    modifier = Modifier.size(24.dp)
+                    accent = if (remoteEnabled && serverStatus.isRunning) KuAccent.EMERALD_TEAL else KuAccent.CYAN_BLUE,
+                    fallbackColor = if (remoteEnabled && serverStatus.isRunning) colors.success else colors.primary,
+                    size = 38.dp,
+                    iconSize = 20.dp
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.ui.theme.KuStyle
 import com.zerolag.livestudio.data.models.AudioMixMode
 import com.zerolag.livestudio.data.models.CanvasMode
 import com.zerolag.livestudio.data.models.DspStrength
@@ -46,6 +47,9 @@ class StudioPreferences(private val context: Context) {
         val KEY_INITIAL_PERMISSIONS_PROMPTED = booleanPreferencesKey("initial_permissions_prompted")
         val KEY_THEME_MODE = stringPreferencesKey("app_theme_mode")
         val KEY_AMOLED_BLACK = booleanPreferencesKey("amoled_black_enabled")
+        val KEY_UI_STYLE = stringPreferencesKey("ui_style")
+        val KEY_STYLE_AUTO_SWITCH_ENABLED = booleanPreferencesKey("style_auto_switch_enabled")
+        val KEY_STYLE_LAST_ROTATION_PERIOD = stringPreferencesKey("style_last_rotation_period")
         val KEY_MIC_VOLUME = floatPreferencesKey("mic_volume")
         val KEY_INTERNAL_VOLUME = floatPreferencesKey("internal_volume")
         val KEY_MIC_MUTED = booleanPreferencesKey("mic_muted")
@@ -169,6 +173,19 @@ class StudioPreferences(private val context: Context) {
 
     val amoledBlackEnabled: Flow<Boolean> = context.studioDataStore.data.map { prefs ->
         prefs[KEY_AMOLED_BLACK] ?: isAmoledBlackEnabledSync()
+    }
+
+    val uiStyle: Flow<KuStyle> = context.studioDataStore.data.map { prefs ->
+        val raw = prefs[KEY_UI_STYLE]
+        if (raw != null) KuStyle.fromString(raw) else getUiStyleSync()
+    }
+
+    val styleAutoSwitchEnabled: Flow<Boolean> = context.studioDataStore.data.map { prefs ->
+        prefs[KEY_STYLE_AUTO_SWITCH_ENABLED] ?: isStyleAutoSwitchEnabledSync()
+    }
+
+    val styleLastRotationPeriod: Flow<String> = context.studioDataStore.data.map { prefs ->
+        prefs[KEY_STYLE_LAST_ROTATION_PERIOD] ?: getStyleLastRotationPeriodSync()
     }
 
     val micVolume: Flow<Float> = context.studioDataStore.data.map { prefs ->
@@ -507,6 +524,37 @@ class StudioPreferences(private val context: Context) {
     fun isAmoledBlackEnabledSync(): Boolean {
         return context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
             .getBoolean("amoled_black_enabled", false)
+    }
+
+    fun getUiStyleSync(): KuStyle {
+        val raw = context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .getString("ui_style", KuStyle.DEFAULT.id)
+        return KuStyle.fromString(raw)
+    }
+
+    fun saveUiStyleSync(style: KuStyle) {
+        context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .edit().putString("ui_style", style.id).commit()
+    }
+
+    fun isStyleAutoSwitchEnabledSync(): Boolean {
+        return context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .getBoolean("style_auto_switch_enabled", false)
+    }
+
+    fun saveStyleAutoSwitchEnabledSync(enabled: Boolean) {
+        context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .edit().putBoolean("style_auto_switch_enabled", enabled).commit()
+    }
+
+    fun getStyleLastRotationPeriodSync(): String {
+        return context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .getString("style_last_rotation_period", "") ?: ""
+    }
+
+    fun saveStyleLastRotationPeriodSync(period: String) {
+        context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
+            .edit().putString("style_last_rotation_period", period).commit()
     }
 
     fun getEchoCancellationModeSync(): EchoCancellationMode {
@@ -851,6 +899,27 @@ class StudioPreferences(private val context: Context) {
             .edit().putBoolean("amoled_black_enabled", enabled).commit()
         context.studioDataStore.edit { prefs ->
             prefs[KEY_AMOLED_BLACK] = enabled
+        }
+    }
+
+    suspend fun setUiStyle(style: KuStyle) {
+        saveUiStyleSync(style)
+        context.studioDataStore.edit { prefs ->
+            prefs[KEY_UI_STYLE] = style.id
+        }
+    }
+
+    suspend fun setStyleAutoSwitchEnabled(enabled: Boolean) {
+        saveStyleAutoSwitchEnabledSync(enabled)
+        context.studioDataStore.edit { prefs ->
+            prefs[KEY_STYLE_AUTO_SWITCH_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setStyleLastRotationPeriod(period: String) {
+        saveStyleLastRotationPeriodSync(period)
+        context.studioDataStore.edit { prefs ->
+            prefs[KEY_STYLE_LAST_ROTATION_PERIOD] = period
         }
     }
 

@@ -24,16 +24,22 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.KuAccent
+import com.example.ui.theme.KuCtaPink
+import com.example.ui.theme.KuCtaPurple
 import com.example.ui.theme.KuTheme
 import com.zerolag.livestudio.data.models.CanvasMode
 import com.zerolag.livestudio.data.models.SceneEntity
 import com.zerolag.livestudio.data.models.SourceEntity
+import com.zerolag.livestudio.ui.components.KuGradientIconTile
+import com.zerolag.livestudio.ui.components.kuAccentCard
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
 import com.zerolag.livestudio.ui.components.kuTopBarInsets
 
@@ -114,17 +120,20 @@ fun SceneManagerScreen(
                     val canMoveUp = index > 0
                     val canMoveDown = index < scenes.lastIndex
                     val canDelete = scenes.size > 1
+                    val isColorful = KuTheme.isColorful
+                    val sceneAccent = remember(index) {
+                        when (index % 4) {
+                            0 -> KuAccent.PURPLE_MAGENTA
+                            1 -> KuAccent.CYAN_BLUE
+                            2 -> KuAccent.CORAL_ORANGE
+                            else -> KuAccent.EMERALD_TEAL
+                        }
+                    }
 
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(colors.surface)
-                            .border(
-                                width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) colors.primary else colors.border,
-                                shape = RoundedCornerShape(14.dp)
-                            )
+                            .kuAccentCard(sceneAccent, cornerRadius = 14.dp, selected = isSelected)
                             .clickable { onSelectScene(scene.id) }
                             .padding(horizontal = 14.dp, vertical = 12.dp)
                     ) {
@@ -137,7 +146,19 @@ fun SceneManagerScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Rounded.Layers, contentDescription = null, tint = colors.primary)
+                                if (isColorful) {
+                                    KuGradientIconTile(
+                                        icon = Icons.Rounded.Layers,
+                                        contentDescription = null,
+                                        accent = sceneAccent,
+                                        fallbackColor = colors.primary,
+                                        size = 34.dp,
+                                        iconSize = 18.dp,
+                                        cornerRadius = 10.dp
+                                    )
+                                } else {
+                                    Icon(Icons.Rounded.Layers, contentDescription = null, tint = colors.primary)
+                                }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Text(
                                     text = scene.name,
@@ -154,7 +175,13 @@ fun SceneManagerScreen(
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(colors.primary)
+                                        .then(
+                                            if (isColorful) {
+                                                Modifier.background(Brush.horizontalGradient(listOf(KuCtaPurple, KuCtaPink)))
+                                            } else {
+                                                Modifier.background(colors.primary)
+                                            }
+                                        )
                                         .padding(horizontal = 8.dp, vertical = 4.dp)
                                 ) {
                                     Text("ACTIVE", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
@@ -351,18 +378,17 @@ fun SourceManagerScreen(
         ) {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(sources, key = { it.id }) { source ->
+                    val isColorful = KuTheme.isColorful
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(colors.surface)
-                            .border(1.dp, colors.border, RoundedCornerShape(14.dp))
+                            .kuAccentCard(KuAccent.CYAN_BLUE, cornerRadius = 14.dp, selected = source.isVisible && isColorful)
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.DragHandle, contentDescription = "Reorder", tint = colors.textMuted)
+                            Icon(Icons.Rounded.DragHandle, contentDescription = "Reorder", tint = if (isColorful) KuAccent.CYAN_BLUE.start else colors.textMuted)
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text(text = source.sourceName, color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)

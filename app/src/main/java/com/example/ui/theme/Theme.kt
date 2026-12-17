@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -12,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -21,6 +24,7 @@ import androidx.core.view.WindowCompat
 val LocalKuColors = staticCompositionLocalOf { DarkKuColors }
 val LocalKuSpacing = staticCompositionLocalOf { KuSpacing() }
 val LocalKuReducedMotion = staticCompositionLocalOf { false }
+val LocalKuStyle = staticCompositionLocalOf { KuStyle.DEFAULT }
 
 object KuTheme {
     val colors: KuColors
@@ -37,6 +41,16 @@ object KuTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalKuReducedMotion.current
+
+    val style: KuStyle
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalKuStyle.current
+
+    val isColorful: Boolean
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalKuStyle.current == KuStyle.COLOURFUL
 }
 
 private fun KuColors.toMaterialColorScheme() = if (isDark) {
@@ -87,6 +101,7 @@ private fun KuColors.toMaterialColorScheme() = if (isDark) {
 fun KuLiveTheme(
     themeMode: KuThemeMode = KuThemeMode.SYSTEM,
     amoledBlack: Boolean = false,
+    style: KuStyle = KuStyle.DEFAULT,
     isStreamLive: Boolean = false,
     content: @Composable () -> Unit
 ) {
@@ -97,11 +112,30 @@ fun KuLiveTheme(
         KuThemeMode.DARK -> true
     }
 
-    val kuColors = when {
+    val targetColors = when {
         !useDark -> LightKuColors
         amoledBlack -> AmoledKuColors
         else -> DarkKuColors
     }
+
+    val animMs = if (isStreamLive) 0 else 250
+    val animBackground by animateColorAsState(targetColors.background, tween(animMs), label = "ku_bg")
+    val animSurface by animateColorAsState(targetColors.surface, tween(animMs), label = "ku_surface")
+    val animSurfaceElevated by animateColorAsState(targetColors.surfaceElevated, tween(animMs), label = "ku_surface_el")
+    val animBorder by animateColorAsState(targetColors.border, tween(animMs), label = "ku_border")
+    val animPrimary by animateColorAsState(targetColors.primary, tween(animMs), label = "ku_primary")
+    val animSecondary by animateColorAsState(targetColors.secondary, tween(animMs), label = "ku_secondary")
+    val animAccentSoft by animateColorAsState(targetColors.accentSoft, tween(animMs), label = "ku_accent_soft")
+
+    val kuColors = targetColors.copy(
+        primary = animPrimary,
+        secondary = animSecondary,
+        accentSoft = animAccentSoft,
+        background = animBackground,
+        surface = animSurface,
+        surfaceElevated = animSurfaceElevated,
+        border = animBorder
+    )
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -127,7 +161,8 @@ fun KuLiveTheme(
     CompositionLocalProvider(
         LocalKuColors provides kuColors,
         LocalKuSpacing provides KuSpacing(),
-        LocalKuReducedMotion provides isStreamLive
+        LocalKuReducedMotion provides isStreamLive,
+        LocalKuStyle provides style
     ) {
         MaterialTheme(
             colorScheme = kuColors.toMaterialColorScheme(),

@@ -34,6 +34,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bumptech.glide.gifdecoder.GifDecoder
 import com.bumptech.glide.gifdecoder.GifHeaderParser
 import com.bumptech.glide.gifdecoder.StandardGifDecoder
+import com.example.ui.theme.KuAccent
 import com.example.ui.theme.KuCanvasViewportBg
 import com.example.ui.theme.KuTheme
 import com.zerolag.livestudio.data.models.ScreenScaleMode
@@ -183,7 +184,7 @@ fun PauseScreenCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .kuColorfulBorder(KuAccent.PINK_ROSE, cornerRadius = 16.dp)
             .testTag("pause_screen_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
         shape = RoundedCornerShape(16.dp)
@@ -201,11 +202,13 @@ fun PauseScreenCard(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PauseCircleOutline,
+                    KuGradientIconTile(
+                        icon = Icons.Rounded.PauseCircleOutline,
                         contentDescription = "Pause Screen",
-                        tint = colors.primary,
-                        modifier = Modifier.size(24.dp)
+                        accent = KuAccent.PINK_ROSE,
+                        fallbackColor = colors.primary,
+                        size = 38.dp,
+                        iconSize = 20.dp
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {

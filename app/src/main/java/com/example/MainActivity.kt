@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.example.ui.theme.KuLiveTheme
 import com.example.ui.theme.KuThemeMode
 import com.zerolag.livestudio.data.models.StreamState
@@ -23,6 +24,9 @@ import com.zerolag.livestudio.data.preferences.StudioPreferences
 import com.zerolag.livestudio.streaming.engine.RtmpStreamEngine
 import com.zerolag.livestudio.streaming.service.LiveStreamService
 import com.zerolag.livestudio.ui.navigation.AppNavigation
+import com.zerolag.livestudio.ui.theme.KuStyleRotation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -60,6 +64,9 @@ class MainActivity : ComponentActivity() {
         com.zerolag.livestudio.streaming.service.RemoteControlServer.ensureNetworkCallbackRegistered(this)
         com.zerolag.livestudio.streaming.service.RemoteControlServer.onAppStarted(this)
         com.zerolag.livestudio.streaming.service.RemoteControlServer.onAppForegroundChanged(this, true)
+        lifecycleScope.launch(Dispatchers.IO) {
+            KuStyleRotation.maybeRotate(this@MainActivity)
+        }
     }
 
     override fun onResume() {
@@ -103,6 +110,9 @@ class MainActivity : ComponentActivity() {
             val amoledBlack by studioPrefs.amoledBlackEnabled.collectAsStateWithLifecycle(
                 initialValue = studioPrefs.isAmoledBlackEnabledSync()
             )
+            val uiStyle by studioPrefs.uiStyle.collectAsStateWithLifecycle(
+                initialValue = studioPrefs.getUiStyleSync()
+            )
             val streamState by engine.rtmpClient.streamState.collectAsStateWithLifecycle()
             val isStreamLive = streamState == StreamState.LIVE ||
                 streamState == StreamState.STALLED ||
@@ -113,6 +123,7 @@ class MainActivity : ComponentActivity() {
             KuLiveTheme(
                 themeMode = KuThemeMode.fromString(rawThemeMode),
                 amoledBlack = amoledBlack,
+                style = uiStyle,
                 isStreamLive = isStreamLive
             ) {
                 val mediaProjectionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(

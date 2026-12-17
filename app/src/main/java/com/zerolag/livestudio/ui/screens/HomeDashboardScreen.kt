@@ -28,6 +28,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -36,6 +37,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.KuAccent
+import com.example.ui.theme.KuCtaPink
+import com.example.ui.theme.KuCtaPurple
 import com.example.ui.theme.KuMonoMetricStyle
 import com.example.ui.theme.KuTheme
 import com.zerolag.livestudio.data.models.CanvasMode
@@ -43,10 +47,15 @@ import com.zerolag.livestudio.data.models.StreamProfileEntity
 import com.zerolag.livestudio.data.models.StreamState
 import com.zerolag.livestudio.ui.components.BottomNavBar
 import com.zerolag.livestudio.ui.components.HomeDashboardSkeleton
+import com.zerolag.livestudio.ui.components.KuGradientIconTile
 import com.zerolag.livestudio.ui.components.KuSectionLabel
 import com.zerolag.livestudio.ui.components.StudioHeader
+import com.zerolag.livestudio.ui.components.kuAccentCard
+import com.zerolag.livestudio.ui.components.kuColorfulBorder
 import com.zerolag.livestudio.ui.components.kuPressScale
+import com.zerolag.livestudio.ui.components.kuPrimaryCtaBrush
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
+import com.zerolag.livestudio.ui.components.softTint
 import com.zerolag.livestudio.util.formatBitrate
 
 @Composable
@@ -120,11 +129,19 @@ fun HomeDashboardScreen(
                     } else {
                         "New update available"
                     }
+                    val isBannerColorful = KuTheme.isColorful
+                    val updateBannerBrush = remember(isBannerColorful, colors.liveRed) {
+                        if (isBannerColorful) {
+                            Brush.horizontalGradient(listOf(Color(0xFFF43F5E), Color(0xFFFB923C)))
+                        } else {
+                            Brush.horizontalGradient(listOf(colors.liveRed, colors.liveRed))
+                        }
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .background(colors.liveRed)
+                            .background(updateBannerBrush)
                             .clickable(onClick = onUpdateBannerClick)
                             .windowInsetsPadding(kuSafeScreenInsets().only(WindowInsetsSides.Horizontal))
                             .padding(horizontal = 16.dp, vertical = 10.dp)
@@ -167,11 +184,20 @@ fun HomeDashboardScreen(
                 streamState == StreamState.PAUSED ||
                 streamState == StreamState.RECONNECTING ||
                 streamState == StreamState.ERROR
-            val primaryGradient = remember(colors.primary, colors.secondary) {
-                Brush.horizontalGradient(listOf(colors.primary, colors.secondary))
+            val isColorful = KuTheme.isColorful
+            val primaryGradient = remember(colors.primary, colors.secondary, isColorful) {
+                if (isColorful) {
+                    kuPrimaryCtaBrush()
+                } else {
+                    Brush.horizontalGradient(listOf(colors.primary, colors.secondary))
+                }
             }
-            val liveBrush = remember(colors.liveRed) {
-                Brush.horizontalGradient(listOf(colors.liveRed, colors.liveRed))
+            val liveBrush = remember(colors.liveRed, isColorful) {
+                if (isColorful) {
+                    Brush.horizontalGradient(listOf(colors.liveRed, KuAccent.CORAL_ORANGE.end))
+                } else {
+                    Brush.horizontalGradient(listOf(colors.liveRed, colors.liveRed))
+                }
             }
             val disabledBrush = remember(colors.surfaceElevated) {
                 Brush.horizontalGradient(listOf(colors.surfaceElevated, colors.surfaceElevated))
@@ -195,7 +221,7 @@ fun HomeDashboardScreen(
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .border(1.dp, colors.border, RoundedCornerShape(22.dp)),
+                            .kuColorfulBorder(KuAccent.PURPLE_MAGENTA, cornerRadius = 22.dp),
                         colors = CardDefaults.cardColors(containerColor = colors.surface),
                         shape = RoundedCornerShape(22.dp)
                     ) {
@@ -278,13 +304,31 @@ fun HomeDashboardScreen(
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(colors.accentSoft)
+                                            .background(
+                                                if (isColorful) KuAccent.CYAN_BLUE.softTint(colors.isDark)
+                                                else colors.accentSoft
+                                            )
+                                            .then(
+                                                if (isColorful) {
+                                                    Modifier.border(
+                                                        1.dp,
+                                                        KuAccent.CYAN_BLUE.start.copy(alpha = 0.45f),
+                                                        RoundedCornerShape(10.dp)
+                                                    )
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
                                             .clickable { onNavigate("quality") }
                                             .padding(horizontal = 10.dp, vertical = 5.dp)
                                     ) {
                                         Text(
                                             text = "$profileRes • ${profileFps}fps • $profileBitrate",
-                                            color = colors.onAccentSoft,
+                                            color = if (isColorful) {
+                                                if (colors.isDark) KuAccent.CYAN_BLUE.start else KuAccent.CYAN_BLUE.end
+                                            } else {
+                                                colors.onAccentSoft
+                                            },
                                             style = KuMonoMetricStyle.copy(fontSize = 11.sp)
                                         )
                                     }
@@ -297,6 +341,13 @@ fun HomeDashboardScreen(
                                     .fillMaxWidth()
                                     .height(54.dp)
                                     .kuPressScale(buttonInteraction)
+                                    .then(
+                                        if (isColorful && isActionEnabled && !isLiveOrReconnecting && !KuTheme.reducedMotion) {
+                                            Modifier.shadow(10.dp, RoundedCornerShape(15.dp), clip = false)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
                                     .clip(RoundedCornerShape(15.dp))
                                     .background(ctaBrush)
                                     .clickable(
@@ -355,12 +406,20 @@ fun HomeDashboardScreen(
                                         .weight(1f)
                                         .heightIn(min = 48.dp),
                                     shape = RoundedCornerShape(12.dp),
+                                    border = if (isColorful) {
+                                        androidx.compose.foundation.BorderStroke(
+                                            1.dp,
+                                            KuAccent.CYAN_BLUE.start.copy(alpha = 0.55f)
+                                        )
+                                    } else {
+                                        ButtonDefaults.outlinedButtonBorder(enabled = true)
+                                    },
                                     contentPadding = PaddingValues(horizontal = 10.dp)
                                 ) {
                                     Icon(
                                         Icons.Rounded.Dns,
                                         contentDescription = null,
-                                        tint = colors.primary,
+                                        tint = if (isColorful) KuAccent.CYAN_BLUE.start else colors.primary,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -379,12 +438,20 @@ fun HomeDashboardScreen(
                                         .weight(1f)
                                         .heightIn(min = 48.dp),
                                     shape = RoundedCornerShape(12.dp),
+                                    border = if (isColorful) {
+                                        androidx.compose.foundation.BorderStroke(
+                                            1.dp,
+                                            KuAccent.PURPLE_MAGENTA.start.copy(alpha = 0.55f)
+                                        )
+                                    } else {
+                                        ButtonDefaults.outlinedButtonBorder(enabled = true)
+                                    },
                                     contentPadding = PaddingValues(horizontal = 10.dp)
                                 ) {
                                     Icon(
                                         Icons.Rounded.HighQuality,
                                         contentDescription = null,
-                                        tint = colors.primary,
+                                        tint = if (isColorful) KuAccent.PURPLE_MAGENTA.start else colors.primary,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -401,9 +468,9 @@ fun HomeDashboardScreen(
                     }
                 }
 
-                // Quick Shortcuts 2x2 Grid + Full-width Audio Mixer Card
+                // Quick Shortcuts 2x2 Grid + 2-col Audio Mixer / PNGTuber row
                 item(key = "quick_shortcuts") {
-                    KuSectionLabel(title = "QUICK SHORTCUTS")
+                    KuSectionLabel(title = "QUICK SHORTCUTS", accent = KuAccent.PURPLE_MAGENTA)
                     Spacer(modifier = Modifier.height(10.dp))
 
                     Row(
@@ -415,6 +482,7 @@ fun HomeDashboardScreen(
                             subtitle = "Canvas & live controls",
                             icon = Icons.Rounded.Videocam,
                             color = colors.primary,
+                            accent = KuAccent.PURPLE_MAGENTA,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("home_studio_card"),
@@ -426,6 +494,7 @@ fun HomeDashboardScreen(
                             subtitle = "Manage your scenes",
                             icon = Icons.Rounded.Layers,
                             color = colors.warningOrange,
+                            accent = KuAccent.CORAL_ORANGE,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("home_scenes_card"),
@@ -444,6 +513,7 @@ fun HomeDashboardScreen(
                             subtitle = "Active scene layers",
                             icon = Icons.Rounded.Layers,
                             color = colors.secondary,
+                            accent = KuAccent.CYAN_BLUE,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("home_overlays_card"),
@@ -455,6 +525,7 @@ fun HomeDashboardScreen(
                             subtitle = "RTMP, theme & audio",
                             icon = Icons.Rounded.Tune,
                             color = colors.success,
+                            accent = KuAccent.EMERALD_TEAL,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("home_settings_card"),
@@ -473,6 +544,7 @@ fun HomeDashboardScreen(
                             subtitle = "Mic & game audio levels",
                             icon = Icons.Rounded.GraphicEq,
                             color = colors.primary,
+                            accent = KuAccent.PINK_ROSE,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("home_audio_mixer_card"),
@@ -484,6 +556,7 @@ fun HomeDashboardScreen(
                             subtitle = "Voice-reactive avatar",
                             icon = Icons.Rounded.Face,
                             color = colors.secondary,
+                            accent = KuAccent.AMBER_GOLD,
                             badgeText = "BETA",
                             modifier = Modifier
                                 .weight(1f)
@@ -495,7 +568,7 @@ fun HomeDashboardScreen(
 
                 // RTMP Destination Summary Card
                 item(key = "broadcast_destination") {
-                    KuSectionLabel(title = "STREAM DESTINATION")
+                    KuSectionLabel(title = "STREAM DESTINATION", accent = KuAccent.CYAN_BLUE)
                     Spacer(modifier = Modifier.height(10.dp))
 
                     val configured = !selectedProfile?.rtmpUrl.isNullOrBlank()
@@ -504,13 +577,7 @@ fun HomeDashboardScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .kuPressScale(interaction)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(colors.surface)
-                            .border(
-                                width = 1.dp,
-                                color = if (configured) colors.primary.copy(alpha = 0.6f) else colors.border,
-                                shape = RoundedCornerShape(16.dp)
-                            )
+                            .kuAccentCard(KuAccent.CYAN_BLUE, cornerRadius = 16.dp, selected = configured)
                             .clickable(
                                 interactionSource = interaction,
                                 indication = ripple(),
@@ -524,19 +591,15 @@ fun HomeDashboardScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(colors.accentSoft),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.RssFeed,
-                                    contentDescription = "Custom RTMP",
-                                    tint = colors.primary
-                                )
-                            }
+                            KuGradientIconTile(
+                                icon = Icons.Rounded.RssFeed,
+                                contentDescription = "Custom RTMP",
+                                accent = KuAccent.CYAN_BLUE,
+                                fallbackColor = colors.primary,
+                                size = 40.dp,
+                                iconSize = 22.dp,
+                                cornerRadius = 12.dp
+                            )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text(
@@ -576,21 +639,23 @@ fun StudioToolCard(
     color: Color,
     modifier: Modifier = Modifier,
     badgeText: String? = null,
+    accent: KuAccent? = null,
     onClick: () -> Unit
 ) {
     val colors = KuTheme.colors
+    val isColorful = KuTheme.isColorful
+    val resolvedAccent = accent ?: KuAccent.PURPLE_MAGENTA
     val interaction = remember { MutableInteractionSource() }
     Card(
         modifier = modifier
             .kuPressScale(interaction)
-            .clip(RoundedCornerShape(18.dp))
-            .border(1.dp, colors.border, RoundedCornerShape(18.dp))
+            .kuAccentCard(resolvedAccent, cornerRadius = 18.dp)
             .clickable(
                 interactionSource = interaction,
                 indication = ripple(),
                 onClick = onClick
             ),
-        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
         shape = RoundedCornerShape(18.dp)
     ) {
         Column(
@@ -603,27 +668,36 @@ fun StudioToolCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(color.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(imageVector = icon, contentDescription = title, tint = color, modifier = Modifier.size(22.dp))
-                }
+                KuGradientIconTile(
+                    icon = icon,
+                    contentDescription = title,
+                    accent = resolvedAccent,
+                    fallbackColor = color,
+                    size = 40.dp,
+                    iconSize = 22.dp,
+                    cornerRadius = 12.dp
+                )
                 if (!badgeText.isNullOrBlank()) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(colors.accentSoft)
-                            .border(1.dp, colors.primary.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                            .then(
+                                if (isColorful) {
+                                    Modifier.background(
+                                        Brush.horizontalGradient(listOf(KuCtaPink, KuCtaPurple))
+                                    )
+                                } else {
+                                    Modifier
+                                        .background(colors.accentSoft)
+                                        .border(1.dp, colors.primary.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                                }
+                            )
                             .padding(horizontal = 8.dp, vertical = 2.dp)
                             .testTag("studio_tool_card_badge_${title.lowercase()}")
                     ) {
                         Text(
                             text = badgeText,
-                            color = colors.primary,
+                            color = if (isColorful) Color.White else colors.primary,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 0.5.sp

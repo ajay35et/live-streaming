@@ -40,10 +40,15 @@ fun Modifier.shimmer(enabled: Boolean = true): Modifier = composed {
         ),
         label = "skeleton_shimmer_offset"
     )
+    val shimmerMid = if (KuTheme.isColorful) {
+        colors.accentSoft.copy(alpha = if (colors.isDark) 0.7f else 0.85f)
+    } else {
+        colors.shimmerHighlight
+    }
     val brush = Brush.linearGradient(
         colors = listOf(
             colors.shimmerBase,
-            colors.shimmerHighlight,
+            shimmerMid,
             colors.shimmerBase
         ),
         start = Offset(translateAnim, translateAnim * 0.4f),

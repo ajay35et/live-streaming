@@ -33,8 +33,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.KuAccent
 import com.example.ui.theme.KuTheme
 import com.zerolag.livestudio.data.models.StreamDestination
+import com.zerolag.livestudio.ui.components.KuGradientIconTile
+import com.zerolag.livestudio.ui.components.kuAccentCard
+import com.zerolag.livestudio.ui.components.kuPrimaryCtaBrush
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
 import com.zerolag.livestudio.ui.components.kuTopBarInsets
 
@@ -75,27 +79,20 @@ fun DestinationSelectScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.surface)
-                    .border(1.5.dp, colors.primary, RoundedCornerShape(16.dp))
+                    .kuAccentCard(KuAccent.CYAN_BLUE, cornerRadius = 16.dp, selected = true)
                     .clickable { onSelectDestination(destination) }
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.accentSoft),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.RssFeed,
-                        contentDescription = destination.displayName,
-                        tint = colors.primary,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
+                KuGradientIconTile(
+                    icon = Icons.Rounded.RssFeed,
+                    contentDescription = destination.displayName,
+                    accent = KuAccent.CYAN_BLUE,
+                    fallbackColor = colors.primary,
+                    size = 44.dp,
+                    iconSize = 26.dp,
+                    cornerRadius = 12.dp
+                )
                 Spacer(modifier = Modifier.width(14.dp))
                 Column {
                     Text(text = "Custom RTMP Live", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
@@ -287,10 +284,10 @@ fun RtmpConfigScreen(
             }
 
             Card(
-                colors = CardDefaults.cardColors(containerColor = colors.surface),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, colors.border, RoundedCornerShape(14.dp)),
+                    .kuAccentCard(KuAccent.EMERALD_TEAL, cornerRadius = 14.dp),
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Row(
@@ -309,6 +306,7 @@ fun RtmpConfigScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            val isColorful = KuTheme.isColorful
             Button(
                 onClick = {
                     if (!rtmpUrl.contains("://")) {
@@ -337,9 +335,13 @@ fun RtmpConfigScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
+                    .then(
+                        if (isColorful && !isSaving) Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
+                        else Modifier
+                    )
                     .testTag("save_rtmp_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.primary,
+                    containerColor = if (isColorful && !isSaving) Color.Transparent else colors.primary,
                     contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(14.dp)

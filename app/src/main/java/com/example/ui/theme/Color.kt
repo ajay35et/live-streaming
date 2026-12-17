@@ -33,6 +33,55 @@ val KuDarkMuted = Color(0xFF94A3B8)
 val KuCanvasViewportBg = Color(0xFF06080F)
 val KuCanvasGuideSky = Color(0xFF38BDF8)
 
+// Colourful Style Primary CTA & Brand Gradient Tokens
+val KuCtaPurple = Color(0xFF6525F5)
+val KuCtaViolet = Color(0xFFB03BFF)
+val KuCtaPink = Color(0xFFFF4D9D)
+
+enum class KuAccent(
+    val start: Color,
+    val end: Color,
+    val tintLight: Color,
+    val tintDark: Color
+) {
+    PURPLE_MAGENTA(
+        start = Color(0xFF6525F5),
+        end = Color(0xFFD946EF),
+        tintLight = Color(0xFFF3E8FF),
+        tintDark = Color(0xFF28184B)
+    ),
+    CORAL_ORANGE(
+        start = Color(0xFFFF6B6B),
+        end = Color(0xFFF59E0B),
+        tintLight = Color(0xFFFFF0EC),
+        tintDark = Color(0xFF3A1D1B)
+    ),
+    CYAN_BLUE(
+        start = Color(0xFF06B6D4),
+        end = Color(0xFF3B82F6),
+        tintLight = Color(0xFFE6F8FD),
+        tintDark = Color(0xFF132C3E)
+    ),
+    EMERALD_TEAL(
+        start = Color(0xFF10B981),
+        end = Color(0xFF14B8A6),
+        tintLight = Color(0xFFE6FAF3),
+        tintDark = Color(0xFF10342A)
+    ),
+    PINK_ROSE(
+        start = Color(0xFFEC4899),
+        end = Color(0xFFF43F5E),
+        tintLight = Color(0xFFFDE8F2),
+        tintDark = Color(0xFF3B1528)
+    ),
+    AMBER_GOLD(
+        start = Color(0xFFF59E0B),
+        end = Color(0xFFEAB308),
+        tintLight = Color(0xFFFEF6E4),
+        tintDark = Color(0xFF382810)
+    )
+}
+
 enum class KuThemeMode(val id: String, val label: String) {
     SYSTEM("SYSTEM", "System"),
     LIGHT("LIGHT", "Light"),

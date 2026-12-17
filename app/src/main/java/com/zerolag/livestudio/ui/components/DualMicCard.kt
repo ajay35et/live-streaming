@@ -34,6 +34,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.DualMicAccessibilityService
+import com.example.ui.theme.KuAccent
 import com.example.ui.theme.KuTheme
 import com.zerolag.livestudio.data.models.AudioEffectAttachStatus
 import com.zerolag.livestudio.data.models.EchoCancellationMode
@@ -323,7 +324,7 @@ fun DualMicCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .kuColorfulBorder(KuAccent.EMERALD_TEAL, cornerRadius = 16.dp)
             .testTag("dual_mic_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
         shape = RoundedCornerShape(16.dp)
@@ -338,11 +339,13 @@ fun DualMicCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Mic,
+                KuGradientIconTile(
+                    icon = Icons.Rounded.Mic,
                     contentDescription = "Dual Mic",
-                    tint = if (dualMicEnabled && isServiceConnected) colors.success else colors.primary,
-                    modifier = Modifier.size(24.dp)
+                    accent = KuAccent.EMERALD_TEAL,
+                    fallbackColor = if (dualMicEnabled && isServiceConnected) colors.success else colors.primary,
+                    size = 38.dp,
+                    iconSize = 20.dp
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {

@@ -24,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.DualMicAccessibilityService
+import com.example.ui.theme.KuAccent
 import com.example.ui.theme.KuCanvasViewportBg
 import com.example.ui.theme.KuMonoMetricStyle
 import com.example.ui.theme.KuTheme
@@ -44,7 +46,10 @@ import com.zerolag.livestudio.data.preferences.StudioPreferences
 import com.zerolag.livestudio.streaming.engine.RtmpStreamEngine
 import com.zerolag.livestudio.ui.components.AudioLevelMeter
 import com.zerolag.livestudio.ui.components.BottomNavBar
+import com.zerolag.livestudio.ui.components.KuGradientIconTile
 import com.zerolag.livestudio.ui.components.StudioHeader
+import com.zerolag.livestudio.ui.components.kuAccentCard
+import com.zerolag.livestudio.ui.components.kuColorfulBorder
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
 import com.zerolag.livestudio.util.formatBitrate
 import com.zerolag.livestudio.util.formatDowntimeMs
@@ -143,21 +148,32 @@ fun LivePreviewScreen(
 
             Spacer(modifier = Modifier.height(4.dp))
 
-            Button(
-                onClick = onStopLiveClick,
+            val isColorful = KuTheme.isColorful
+            val stopBrush = remember(colors.liveRed, isColorful) {
+                if (isColorful) {
+                    Brush.horizontalGradient(listOf(colors.liveRed, KuAccent.CORAL_ORANGE.end))
+                } else {
+                    Brush.horizontalGradient(listOf(colors.liveRed, colors.liveRed))
+                }
+            }
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(stopBrush)
+                    .clickable(onClick = onStopLiveClick)
                     .testTag("stop_live_button"),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.liveRed,
-                    contentColor = Color.White
-                ),
-                shape = RoundedCornerShape(14.dp)
+                contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Stop, contentDescription = "Stop")
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("End Live Broadcast", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Rounded.Stop, contentDescription = "Stop", tint = Color.White)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("End Live Broadcast", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                }
             }
         }
     }
@@ -444,7 +460,7 @@ private fun LivePreviewCanvasCard(
                     }
                 )
                 .aspectRatio(previewAspect)
-                .border(1.dp, colors.border, RoundedCornerShape(16.dp)),
+                .kuColorfulBorder(KuAccent.PURPLE_MAGENTA, cornerRadius = 16.dp),
             colors = CardDefaults.cardColors(containerColor = KuCanvasViewportBg),
             shape = RoundedCornerShape(16.dp)
         ) {
@@ -500,7 +516,10 @@ private fun LiveUptimeBannerCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp)),
+            .kuColorfulBorder(
+                if (streamState == StreamState.LIVE) KuAccent.PINK_ROSE else KuAccent.AMBER_GOLD,
+                cornerRadius = 16.dp
+            ),
         colors = CardDefaults.cardColors(
             containerColor = if (streamState == StreamState.LIVE) colors.surface else colors.surfaceElevated
         ),
@@ -576,7 +595,7 @@ private fun LiveMicLevelCard(engine: RtmpStreamEngine) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .kuColorfulBorder(KuAccent.EMERALD_TEAL, cornerRadius = 16.dp)
             .testTag("live_preview_mic_level"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
         shape = RoundedCornerShape(16.dp)
@@ -622,12 +641,14 @@ private fun LiveMetricsGrid(
                 title = "Upload Bitrate",
                 value = formatBitrate(bitrateKbps),
                 icon = Icons.Rounded.Speed,
+                accent = KuAccent.CYAN_BLUE,
                 modifier = Modifier.weight(1f)
             )
             MetricCard(
                 title = "Frame Rate",
                 value = "$fps FPS",
                 icon = Icons.Rounded.Videocam,
+                accent = KuAccent.PURPLE_MAGENTA,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -640,6 +661,7 @@ private fun LiveMetricsGrid(
                 title = "Dropped Frames",
                 value = "$droppedFrames",
                 icon = Icons.Rounded.Warning,
+                accent = KuAccent.AMBER_GOLD,
                 modifier = Modifier.weight(1f)
             )
             MetricCard(
@@ -652,6 +674,7 @@ private fun LiveMetricsGrid(
                     else -> "CONNECTING"
                 },
                 icon = Icons.Rounded.CheckCircle,
+                accent = KuAccent.EMERALD_TEAL,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -667,7 +690,7 @@ private fun LiveDiagnosticsPanel(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp)),
+            .kuColorfulBorder(KuAccent.CYAN_BLUE, cornerRadius = 16.dp),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
         shape = RoundedCornerShape(16.dp)
     ) {
@@ -781,16 +804,30 @@ fun MetricCard(
     title: String,
     value: String,
     icon: ImageVector,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    accent: KuAccent = KuAccent.PURPLE_MAGENTA
 ) {
     val colors = KuTheme.colors
+    val isColorful = KuTheme.isColorful
     Card(
-        modifier = modifier.border(1.dp, colors.border, RoundedCornerShape(16.dp)),
-        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        modifier = modifier.kuAccentCard(accent, cornerRadius = 16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
         shape = RoundedCornerShape(16.dp)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            Icon(imageVector = icon, contentDescription = title, tint = colors.primary, modifier = Modifier.size(20.dp))
+            if (isColorful) {
+                KuGradientIconTile(
+                    icon = icon,
+                    contentDescription = title,
+                    accent = accent,
+                    fallbackColor = colors.primary,
+                    size = 32.dp,
+                    iconSize = 18.dp,
+                    cornerRadius = 10.dp
+                )
+            } else {
+                Icon(imageVector = icon, contentDescription = title, tint = colors.primary, modifier = Modifier.size(20.dp))
+            }
             Spacer(modifier = Modifier.height(8.dp))
             Text(text = title, color = colors.textMuted, fontSize = 11.sp)
             Text(

@@ -22,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -29,11 +30,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.ui.theme.KuAccent
 import com.example.ui.theme.KuTheme
 import com.zerolag.livestudio.data.models.AudioMixMode
 import com.zerolag.livestudio.data.models.DspStrength
 import com.zerolag.livestudio.ui.components.AudioLevelMeter
+import com.zerolag.livestudio.ui.components.KuGradientIconTile
 import com.zerolag.livestudio.ui.components.KuSectionLabel
+import com.zerolag.livestudio.ui.components.kuAccentCard
+import com.zerolag.livestudio.ui.components.kuPrimaryCtaBrush
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
 import com.zerolag.livestudio.ui.components.kuTopBarInsets
 import com.zerolag.livestudio.ui.viewmodel.StreamViewModel
@@ -116,14 +121,15 @@ fun AudioMixerScreen(
                 }
             }
 
-            KuSectionLabel(title = "AUDIO MODE")
+            val isColorful = KuTheme.isColorful
+            KuSectionLabel(title = "AUDIO MODE", accent = KuAccent.PURPLE_MAGENTA)
 
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+                    .kuAccentCard(KuAccent.PURPLE_MAGENTA, cornerRadius = 16.dp)
                     .testTag("audio_mix_mode_card"),
-                colors = CardDefaults.cardColors(containerColor = colors.surface),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Column(
@@ -131,12 +137,24 @@ fun AudioMixerScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.GraphicEq,
-                            contentDescription = "Audio Mix Mode",
-                            tint = colors.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        if (isColorful) {
+                            KuGradientIconTile(
+                                icon = Icons.Rounded.GraphicEq,
+                                contentDescription = "Audio Mix Mode",
+                                accent = KuAccent.PURPLE_MAGENTA,
+                                fallbackColor = colors.primary,
+                                size = 32.dp,
+                                iconSize = 18.dp,
+                                cornerRadius = 10.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = "Audio Mix Mode",
+                                tint = colors.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Broadcast Output Mix",
@@ -178,11 +196,11 @@ fun AudioMixerScreen(
                 }
             }
 
-            KuSectionLabel(title = "BROADCAST AUDIO INPUTS")
+            KuSectionLabel(title = "BROADCAST AUDIO INPUTS", accent = KuAccent.PINK_ROSE)
 
             Card(
-                modifier = Modifier.border(1.dp, colors.border, RoundedCornerShape(16.dp)),
-                colors = CardDefaults.cardColors(containerColor = colors.surface),
+                modifier = Modifier.kuAccentCard(KuAccent.PINK_ROSE, cornerRadius = 16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -195,7 +213,11 @@ fun AudioMixerScreen(
                             Icon(
                                 imageVector = if (isMicMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
                                 contentDescription = "Mic",
-                                tint = if (isMicMuted) colors.warningOrange else colors.primary
+                                tint = when {
+                                    isMicMuted -> colors.warningOrange
+                                    isColorful -> KuAccent.PINK_ROSE.start
+                                    else -> colors.primary
+                                }
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Microphone Audio", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
@@ -228,8 +250,8 @@ fun AudioMixerScreen(
                         onValueChange = { viewModel.setMicVolume(it) },
                         valueRange = 0f..2f,
                         colors = SliderDefaults.colors(
-                            thumbColor = colors.primary,
-                            activeTrackColor = colors.primary
+                            thumbColor = if (isColorful) KuAccent.PINK_ROSE.start else colors.primary,
+                            activeTrackColor = if (isColorful) KuAccent.PINK_ROSE.start else colors.primary
                         ),
                         modifier = Modifier.testTag("audio_mixer_mic_slider")
                     )
@@ -242,8 +264,8 @@ fun AudioMixerScreen(
             }
 
             Card(
-                modifier = Modifier.border(1.dp, colors.border, RoundedCornerShape(16.dp)),
-                colors = CardDefaults.cardColors(containerColor = colors.surface),
+                modifier = Modifier.kuAccentCard(KuAccent.CYAN_BLUE, cornerRadius = 16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -256,7 +278,11 @@ fun AudioMixerScreen(
                             Icon(
                                 imageVector = if (isInternalMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
                                 contentDescription = "Internal",
-                                tint = if (isInternalMuted) colors.warningOrange else colors.secondary
+                                tint = when {
+                                    isInternalMuted -> colors.warningOrange
+                                    isColorful -> KuAccent.CYAN_BLUE.start
+                                    else -> colors.secondary
+                                }
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Column {
@@ -298,8 +324,8 @@ fun AudioMixerScreen(
                         onValueChange = { viewModel.setInternalVolume(it) },
                         valueRange = 0f..1f,
                         colors = SliderDefaults.colors(
-                            thumbColor = colors.secondary,
-                            activeTrackColor = colors.secondary
+                            thumbColor = if (isColorful) KuAccent.CYAN_BLUE.start else colors.secondary,
+                            activeTrackColor = if (isColorful) KuAccent.CYAN_BLUE.start else colors.secondary
                         ),
                         modifier = Modifier.testTag("audio_mixer_internal_slider")
                     )
@@ -314,9 +340,9 @@ fun AudioMixerScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+                    .kuAccentCard(KuAccent.EMERALD_TEAL, cornerRadius = 16.dp)
                     .testTag("final_mix_meter_card"),
-                colors = CardDefaults.cardColors(containerColor = colors.surface),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -327,14 +353,14 @@ fun AudioMixerScreen(
                 }
             }
 
-            KuSectionLabel(title = "VOICE CLARITY (DSP)")
+            KuSectionLabel(title = "VOICE CLARITY (DSP)", accent = KuAccent.AMBER_GOLD)
 
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+                    .kuAccentCard(KuAccent.AMBER_GOLD, cornerRadius = 16.dp)
                     .testTag("mic_dsp_card"),
-                colors = CardDefaults.cardColors(containerColor = colors.surface),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Column(
@@ -487,9 +513,18 @@ fun AudioMixerScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
+                    .then(
+                        if (isColorful) {
+                            Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(kuPrimaryCtaBrush())
+                        } else {
+                            Modifier
+                        }
+                    )
                     .testTag("save_audio_mixer_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.primary,
+                    containerColor = if (isColorful) Color.Transparent else colors.primary,
                     contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(14.dp)

@@ -8,7 +8,7 @@ package com.zerolag.livestudio.streaming.service
  * - Designed strictly for local network (LAN/Hotspot) HTTP usage; requires the access key in every request.
  * - Some WiFi routers enable guest/AP client isolation; if unreachable on WiFi, use the phone's hotspot.
  */
-internal fun buildRemoteControlHtml(): String = """
+internal fun buildRemoteControlHtml(style: String = "DEFAULT"): String = """
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -331,9 +331,100 @@ internal fun buildRemoteControlHtml(): String = """
     transition: width 0.12s linear;
   }
   .hint { font-size: 11px; color: var(--muted); text-align: center; padding-bottom: 12px; }
+
+  /* Colourful Studio Look overrides (DEFAULT stays 100% untouched) */
+  body[data-style="COLOURFUL"] {
+    background:
+      radial-gradient(circle at 12% 4%, rgba(135, 62, 255, 0.24), transparent 44%),
+      radial-gradient(circle at 90% 14%, rgba(236, 72, 153, 0.18), transparent 42%),
+      radial-gradient(circle at 50% 96%, rgba(6, 182, 212, 0.14), transparent 48%),
+      #0B091A;
+  }
+  body[data-style="COLOURFUL"] .header-sub {
+    color: #38BDF8;
+    letter-spacing: 0.9px;
+  }
+  body[data-style="COLOURFUL"] .header-title {
+    background: linear-gradient(90deg, #F8FAFC 0%, #E9D5FF 55%, #FBCFE8 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  body[data-style="COLOURFUL"] .tab-bar {
+    background: linear-gradient(135deg, rgba(24, 20, 48, 0.94), rgba(18, 22, 42, 0.94));
+    border-color: rgba(139, 92, 246, 0.42);
+    box-shadow: 0 8px 24px rgba(10, 6, 28, 0.45);
+  }
+  body[data-style="COLOURFUL"] .tab-btn.active {
+    background: linear-gradient(135deg, #6525F5 0%, #873EFF 52%, #EC4899 100%);
+    border-color: rgba(236, 72, 153, 0.6);
+    color: #FFFFFF;
+    box-shadow: 0 4px 14px rgba(135, 62, 255, 0.35);
+  }
+  body[data-style="COLOURFUL"] .card {
+    background: linear-gradient(160deg, rgba(26, 22, 52, 0.94), rgba(18, 22, 40, 0.96));
+    border-color: rgba(139, 92, 246, 0.32);
+    box-shadow: 0 10px 26px rgba(8, 5, 22, 0.35);
+  }
+  body[data-style="COLOURFUL"] .btn-reconnect {
+    background: linear-gradient(135deg, rgba(101, 37, 245, 0.36), rgba(6, 182, 212, 0.28));
+    border-color: rgba(56, 189, 248, 0.65);
+    color: #E0F2FE;
+  }
+  body[data-style="COLOURFUL"] .scene-btn {
+    background: rgba(28, 26, 54, 0.88);
+    border-color: rgba(148, 163, 184, 0.24);
+  }
+  body[data-style="COLOURFUL"] .scene-btn.active {
+    background: linear-gradient(135deg, rgba(101, 37, 245, 0.42), rgba(236, 72, 153, 0.32));
+    border-color: #A855F7;
+    color: #FFFFFF;
+    box-shadow: 0 4px 14px rgba(168, 85, 247, 0.26);
+  }
+  body[data-style="COLOURFUL"] .mic-toggle {
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.28), rgba(6, 182, 212, 0.26));
+    border-color: rgba(52, 211, 153, 0.65);
+    color: #ECFDF5;
+  }
+  body[data-style="COLOURFUL"] .mic-toggle.muted {
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.28), rgba(234, 69, 96, 0.24));
+    border-color: rgba(251, 191, 36, 0.7);
+    color: #FEF3C7;
+  }
+  body[data-style="COLOURFUL"] .val-chip {
+    color: #F5D0FE;
+  }
+  body[data-style="COLOURFUL"] input[type=range] {
+    accent-color: #EC4899;
+  }
+  body[data-style="COLOURFUL"] .btn-stop,
+  body[data-style="COLOURFUL"] .btn-confirm-yes {
+    background: linear-gradient(135deg, #EA4560 0%, #EC4899 100%);
+    box-shadow: 0 6px 18px rgba(234, 69, 96, 0.32);
+  }
+  body[data-style="COLOURFUL"] .info-card {
+    background: linear-gradient(165deg, rgba(26, 22, 52, 0.94), rgba(18, 22, 40, 0.96));
+    border-color: rgba(139, 92, 246, 0.28);
+    border-top: 2px solid rgba(139, 92, 246, 0.72);
+  }
+  body[data-style="COLOURFUL"] .info-card:nth-child(4n+2) {
+    border-top-color: rgba(6, 182, 212, 0.78);
+  }
+  body[data-style="COLOURFUL"] .info-card:nth-child(4n+3) {
+    border-top-color: rgba(236, 72, 153, 0.78);
+  }
+  body[data-style="COLOURFUL"] .info-card:nth-child(4n+4) {
+    border-top-color: rgba(32, 184, 120, 0.78);
+  }
+  body[data-style="COLOURFUL"] .bar-fill {
+    background: linear-gradient(90deg, #20B878 0%, #06B6D4 45%, #873EFF 78%, #EC4899 100%);
+  }
+  body[data-style="COLOURFUL"] .skeleton {
+    background: linear-gradient(90deg, #191534 25%, #2B2155 50%, #191534 75%);
+    background-size: 600px 100%;
+  }
 </style>
 </head>
-<body>
+<body data-style="$style">
 <div class="wrap">
   <header class="app-header">
     <div class="header-titles">
@@ -667,6 +758,9 @@ internal fun buildRemoteControlHtml(): String = """
 
   function renderState(s) {
     currentState = s;
+    if (s && s.uiStyle && document.body) {
+      document.body.dataset.style = s.uiStyle;
+    }
 
     if (s.reconnecting) {
       const attemptPart = s.reconnectAttempt ? (' #' + s.reconnectAttempt) : '';

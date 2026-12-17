@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -44,6 +45,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -59,6 +61,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
+import com.example.ui.theme.KuAccent
+import com.example.ui.theme.KuStyle
 import com.example.ui.theme.KuTheme
 import com.example.ui.theme.KuThemeMode
 import com.zerolag.livestudio.data.models.CanvasMode
@@ -74,12 +78,17 @@ import com.zerolag.livestudio.ui.components.BottomNavBar
 import com.zerolag.livestudio.ui.components.DualMicCard
 import com.zerolag.livestudio.ui.components.GeneralSettingsSkeleton
 import com.zerolag.livestudio.ui.components.KuBrandMark
+import com.zerolag.livestudio.ui.components.KuGradientIconTile
 import com.zerolag.livestudio.ui.components.KuSectionLabel
 import com.zerolag.livestudio.ui.components.PauseScreenCard
 import com.zerolag.livestudio.ui.components.RemoteLiveViewCard
 import com.zerolag.livestudio.ui.components.SupportReportCard
+import com.zerolag.livestudio.ui.components.kuAccentCard
+import com.zerolag.livestudio.ui.components.kuColorfulBorder
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
 import com.zerolag.livestudio.ui.components.kuTopBarInsets
+import com.zerolag.livestudio.ui.theme.KuStyleRotation
+import com.zerolag.livestudio.ui.theme.StyleRotationWorker
 import com.zerolag.livestudio.update.AppUpdateManager
 import com.zerolag.livestudio.util.OemBackgroundSettings
 import kotlinx.coroutines.Dispatchers
@@ -158,7 +167,7 @@ fun GeneralSettingsScreen(
             ) {
                 // RTMP Section
                 item(key = "sec_rtmp") {
-                    KuSectionLabel(title = "RTMP")
+                    KuSectionLabel(title = "RTMP", accent = KuAccent.CYAN_BLUE)
                 }
 
                 item(key = "rtmp_summary") {
@@ -172,7 +181,7 @@ fun GeneralSettingsScreen(
                 // Video Section
                 item(key = "sec_video") {
                     Spacer(modifier = Modifier.height(4.dp))
-                    KuSectionLabel(title = "VIDEO")
+                    KuSectionLabel(title = "VIDEO", accent = KuAccent.PURPLE_MAGENTA)
                 }
 
                 item(key = "studio_mode") {
@@ -188,6 +197,7 @@ fun GeneralSettingsScreen(
                         title = "Video Quality",
                         subtitle = "Set resolution, FPS, and target video bitrate",
                         icon = Icons.Rounded.HighQuality,
+                        accent = KuAccent.CYAN_BLUE,
                         onClick = { onNavigate("quality") }
                     )
                 }
@@ -211,7 +221,7 @@ fun GeneralSettingsScreen(
                 // Audio Section
                 item(key = "sec_audio") {
                     Spacer(modifier = Modifier.height(4.dp))
-                    KuSectionLabel(title = "AUDIO")
+                    KuSectionLabel(title = "AUDIO", accent = KuAccent.EMERALD_TEAL)
                 }
 
                 item(key = "audio_mixer_row") {
@@ -219,6 +229,7 @@ fun GeneralSettingsScreen(
                         title = "Audio Mixer",
                         subtitle = "Adjust microphone and game sound volumes",
                         icon = Icons.Rounded.GraphicEq,
+                        accent = KuAccent.EMERALD_TEAL,
                         onClick = { onNavigate("audio") }
                     )
                 }
@@ -234,7 +245,7 @@ fun GeneralSettingsScreen(
                 // Advanced Section
                 item(key = "sec_advanced") {
                     Spacer(modifier = Modifier.height(4.dp))
-                    KuSectionLabel(title = "ADVANCED")
+                    KuSectionLabel(title = "ADVANCED", accent = KuAccent.CORAL_ORANGE)
                 }
 
                 item(key = "permissions") {
@@ -242,6 +253,7 @@ fun GeneralSettingsScreen(
                         title = "Permissions",
                         subtitle = "Manage camera, mic, and screen permissions",
                         icon = Icons.Rounded.Security,
+                        accent = KuAccent.CORAL_ORANGE,
                         onClick = { onNavigate("permissions") }
                     )
                 }
@@ -273,7 +285,7 @@ fun GeneralSettingsScreen(
                 // Remote Section
                 item(key = "sec_remote") {
                     Spacer(modifier = Modifier.height(4.dp))
-                    KuSectionLabel(title = "REMOTE")
+                    KuSectionLabel(title = "REMOTE", accent = KuAccent.CYAN_BLUE)
                 }
 
                 item(key = "remote_live_view") {
@@ -283,11 +295,15 @@ fun GeneralSettingsScreen(
                 // App Section
                 item(key = "sec_app") {
                     Spacer(modifier = Modifier.height(4.dp))
-                    KuSectionLabel(title = "APP")
+                    KuSectionLabel(title = "APP", accent = KuAccent.PINK_ROSE)
                 }
 
                 item(key = "appearance_theme") {
                     AppearanceSettingsCard()
+                }
+
+                item(key = "app_look") {
+                    AppLookSettingsCard()
                 }
 
                 item(key = "beta_updates") {
@@ -344,7 +360,7 @@ private fun RtmpSummaryCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .kuColorfulBorder(KuAccent.CYAN_BLUE, cornerRadius = 16.dp)
             .clickable(onClick = onOpenRtmp)
             .testTag("settings_rtmp_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
@@ -358,11 +374,13 @@ private fun RtmpSummaryCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Dns,
+                KuGradientIconTile(
+                    icon = Icons.Rounded.Dns,
                     contentDescription = "RTMP Destination",
-                    tint = colors.primary,
-                    modifier = Modifier.size(22.dp)
+                    accent = KuAccent.CYAN_BLUE,
+                    fallbackColor = colors.primary,
+                    size = 38.dp,
+                    iconSize = 20.dp
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -452,7 +470,7 @@ private fun AppearanceSettingsCard() {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .kuColorfulBorder(KuAccent.PURPLE_MAGENTA, cornerRadius = 16.dp)
             .testTag("appearance_settings_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
         shape = RoundedCornerShape(16.dp)
@@ -462,11 +480,13 @@ private fun AppearanceSettingsCard() {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.Palette,
+                KuGradientIconTile(
+                    icon = Icons.Rounded.Palette,
                     contentDescription = "Appearance",
-                    tint = colors.primary,
-                    modifier = Modifier.size(22.dp)
+                    accent = KuAccent.PURPLE_MAGENTA,
+                    fallbackColor = colors.primary,
+                    size = 38.dp,
+                    iconSize = 20.dp
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
@@ -550,6 +570,174 @@ private fun AppearanceSettingsCard() {
 }
 
 @Composable
+private fun AppLookSettingsCard() {
+    val colors = KuTheme.colors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val studioPrefs = remember(context) { StudioPreferences(context) }
+
+    val currentStyle by studioPrefs.uiStyle.collectAsStateWithLifecycle(
+        initialValue = studioPrefs.getUiStyleSync()
+    )
+    val autoSwitchEnabled by studioPrefs.styleAutoSwitchEnabled.collectAsStateWithLifecycle(
+        initialValue = studioPrefs.isStyleAutoSwitchEnabledSync()
+    )
+
+    fun toggleAutoSwitch(enabled: Boolean) {
+        scope.launch {
+            studioPrefs.setStyleAutoSwitchEnabled(enabled)
+            if (enabled) {
+                if (studioPrefs.getStyleLastRotationPeriodSync().isBlank()) {
+                    studioPrefs.setStyleLastRotationPeriod(KuStyleRotation.periodKey())
+                }
+                StyleRotationWorker.schedulePeriodicCheck(context)
+            } else {
+                StyleRotationWorker.cancelPeriodicCheck(context)
+            }
+        }
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .kuColorfulBorder(KuAccent.PINK_ROSE, cornerRadius = 16.dp)
+            .testTag("app_look_settings_card"),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                KuGradientIconTile(
+                    icon = Icons.Rounded.AutoAwesome,
+                    contentDescription = "App Look",
+                    accent = KuAccent.PINK_ROSE,
+                    fallbackColor = colors.primary,
+                    size = 38.dp,
+                    iconSize = 20.dp
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column {
+                    Text("App Look", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text("Switch between Black (Default) and Colourful", color = colors.textMuted, fontSize = 11.sp)
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ui_style_picker"),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                KuStyle.entries.forEach { option ->
+                    key(option.id) {
+                        val selected = currentStyle == option
+                        val optionAccent = if (option == KuStyle.COLOURFUL) KuAccent.PINK_ROSE else KuAccent.PURPLE_MAGENTA
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (selected) colors.accentSoft.copy(alpha = if (colors.isDark) 0.65f else 0.9f)
+                                    else colors.surfaceElevated
+                                )
+                                .border(
+                                    width = if (selected) 2.dp else 1.dp,
+                                    color = if (selected) colors.primary else colors.border,
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .clickable {
+                                    scope.launch { studioPrefs.setUiStyle(option) }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 10.dp)
+                                .testTag("ui_style_option_${option.id.lowercase()}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(option.swatchStart, option.swatchEnd)
+                                        )
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (selected) Color.White.copy(alpha = 0.7f) else optionAccent.start.copy(alpha = 0.4f),
+                                        shape = RoundedCornerShape(7.dp)
+                                    )
+                            )
+                            Text(
+                                text = option.label,
+                                color = if (selected) colors.textPrimary else colors.textMuted,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = colors.border.copy(alpha = 0.6f))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable { toggleAutoSwitch(!autoSwitchEnabled) },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Change look automatically",
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        text = "Picks a new look at random twice a month (on the 1st and the 16th). Never while you are live.",
+                        color = colors.textMuted,
+                        fontSize = 11.sp
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = autoSwitchEnabled,
+                    onCheckedChange = { enabled -> toggleAutoSwitch(enabled) },
+                    modifier = Modifier.testTag("style_auto_switch")
+                )
+            }
+
+            if (autoSwitchEnabled) {
+                val nextDate = remember(currentStyle) { KuStyleRotation.nextPeriodDateLabel() }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Current look: ${currentStyle.label}",
+                        color = colors.textMuted,
+                        fontSize = 11.sp
+                    )
+                    Text(
+                        text = "Next change: $nextDate",
+                        color = colors.textMuted,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun StudioModeSettingsCard(
     externalMode: CanvasMode?,
     onExternalSelectMode: ((CanvasMode) -> Unit)?,
@@ -577,7 +765,7 @@ private fun StudioModeSettingsCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .kuColorfulBorder(KuAccent.PURPLE_MAGENTA, cornerRadius = 16.dp)
             .testTag("settings_studio_mode_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
         shape = RoundedCornerShape(16.dp)
@@ -592,11 +780,13 @@ private fun StudioModeSettingsCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
+                    KuGradientIconTile(
+                        icon = Icons.Rounded.Tune,
                         contentDescription = "Studio mode",
-                        tint = colors.primary,
-                        modifier = Modifier.size(22.dp)
+                        accent = KuAccent.PURPLE_MAGENTA,
+                        fallbackColor = colors.primary,
+                        size = 38.dp,
+                        iconSize = 20.dp
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
@@ -637,13 +827,7 @@ private fun StudioModeSettingsCard(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (isSelected) colors.accentSoft.copy(alpha = 0.45f) else colors.surfaceElevated)
-                            .border(
-                                width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) colors.primary else colors.border,
-                                shape = RoundedCornerShape(12.dp)
-                            )
+                            .kuAccentCard(KuAccent.PURPLE_MAGENTA, cornerRadius = 12.dp, selected = isSelected)
                             .clickable(enabled = !isLocked, onClick = handleSelect)
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                             .testTag("settings_studio_mode_${mode.id.lowercase()}"),
@@ -711,7 +895,7 @@ private fun ScaleModeSettingsCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .kuColorfulBorder(KuAccent.CYAN_BLUE, cornerRadius = 16.dp)
             .testTag("settings_scale_mode_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
         shape = RoundedCornerShape(16.dp)
@@ -726,7 +910,14 @@ private fun ScaleModeSettingsCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.AspectRatio, contentDescription = null, tint = colors.primary, modifier = Modifier.size(22.dp))
+                    KuGradientIconTile(
+                        icon = Icons.Rounded.AspectRatio,
+                        contentDescription = null,
+                        accent = KuAccent.CYAN_BLUE,
+                        fallbackColor = colors.primary,
+                        size = 38.dp,
+                        iconSize = 20.dp
+                    )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text("Gameplay Screen Scaling", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 }
@@ -751,13 +942,7 @@ private fun ScaleModeSettingsCard(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (isSelected) colors.accentSoft.copy(alpha = 0.45f) else colors.surfaceElevated)
-                            .border(
-                                width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) colors.primary else colors.border,
-                                shape = RoundedCornerShape(12.dp)
-                            )
+                            .kuAccentCard(KuAccent.CYAN_BLUE, cornerRadius = 12.dp, selected = isSelected)
                             .clickable { onSelectScaleMode(mode) }
                             .padding(12.dp)
                             .testTag("scale_mode_setting_${mode.id.lowercase()}"),
@@ -971,7 +1156,7 @@ private fun VideoBitrateModeCard() {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .kuColorfulBorder(KuAccent.PURPLE_MAGENTA, cornerRadius = 16.dp)
             .testTag("video_bitrate_mode_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
         shape = RoundedCornerShape(16.dp)
@@ -981,11 +1166,13 @@ private fun VideoBitrateModeCard() {
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Rounded.Tune,
+                KuGradientIconTile(
+                    icon = Icons.Rounded.Tune,
                     contentDescription = "Bitrate mode",
-                    tint = colors.primary,
-                    modifier = Modifier.size(22.dp)
+                    accent = KuAccent.PURPLE_MAGENTA,
+                    fallbackColor = colors.primary,
+                    size = 38.dp,
+                    iconSize = 20.dp
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
@@ -1086,7 +1273,7 @@ private fun DeveloperSettingsToggleCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .kuColorfulBorder(KuAccent.AMBER_GOLD, cornerRadius = 16.dp)
             .clickable(onClick = onToggle)
             .testTag("developer_settings_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
@@ -1099,11 +1286,13 @@ private fun DeveloperSettingsToggleCard(
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Code,
+            KuGradientIconTile(
+                icon = Icons.Rounded.Code,
                 contentDescription = "Developer Settings",
-                tint = colors.primary,
-                modifier = Modifier.size(22.dp)
+                accent = KuAccent.AMBER_GOLD,
+                fallbackColor = colors.primary,
+                size = 38.dp,
+                iconSize = 20.dp
             )
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -1172,7 +1361,7 @@ private fun BatteryOptimizationCard() {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .kuColorfulBorder(KuAccent.EMERALD_TEAL, cornerRadius = 16.dp)
             .testTag("battery_optimization_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
         shape = RoundedCornerShape(16.dp)
@@ -1183,11 +1372,13 @@ private fun BatteryOptimizationCard() {
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.Rounded.BatteryChargingFull,
+            KuGradientIconTile(
+                icon = Icons.Rounded.BatteryChargingFull,
                 contentDescription = "Battery optimization",
-                tint = if (isIgnoringBatteryOpt) colors.success else colors.primary,
-                modifier = Modifier.size(24.dp)
+                accent = KuAccent.EMERALD_TEAL,
+                fallbackColor = if (isIgnoringBatteryOpt) colors.success else colors.primary,
+                size = 38.dp,
+                iconSize = 20.dp
             )
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -1443,20 +1634,26 @@ fun SettingRowCard(
     subtitle: String,
     icon: ImageVector,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    accent: KuAccent = KuAccent.PURPLE_MAGENTA
 ) {
     val colors = KuTheme.colors
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(colors.surface)
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .kuAccentCard(accent, cornerRadius = 16.dp)
             .clickable(onClick = onClick)
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(imageVector = icon, contentDescription = title, tint = colors.primary, modifier = Modifier.size(22.dp))
+        KuGradientIconTile(
+            icon = icon,
+            contentDescription = title,
+            accent = accent,
+            fallbackColor = colors.primary,
+            size = 38.dp,
+            iconSize = 20.dp
+        )
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(text = title, color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -1480,20 +1677,26 @@ fun SettingSwitchCard(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    switchModifier: Modifier = Modifier
+    switchModifier: Modifier = Modifier,
+    accent: KuAccent = KuAccent.PURPLE_MAGENTA
 ) {
     val colors = KuTheme.colors
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(colors.surface)
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .kuAccentCard(accent, cornerRadius = 16.dp)
             .clickable { onCheckedChange(!checked) }
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(imageVector = icon, contentDescription = title, tint = colors.primary, modifier = Modifier.size(22.dp))
+        KuGradientIconTile(
+            icon = icon,
+            contentDescription = title,
+            accent = accent,
+            fallbackColor = colors.primary,
+            size = 38.dp,
+            iconSize = 20.dp
+        )
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(text = title, color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -1524,9 +1727,7 @@ fun AboutSettingsCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(colors.surface)
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .kuAccentCard(KuAccent.PURPLE_MAGENTA, cornerRadius = 16.dp)
             .padding(16.dp)
             .testTag("settings_about_card"),
         verticalArrangement = Arrangement.spacedBy(12.dp)

@@ -21,11 +21,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.KuAccent
 import com.example.ui.theme.KuMonoMetricStyle
 import com.example.ui.theme.KuTheme
 import com.zerolag.livestudio.data.models.CanvasMode
 import com.zerolag.livestudio.data.models.ScreenScaleMode
 import com.zerolag.livestudio.ui.components.KuSectionLabel
+import com.zerolag.livestudio.ui.components.kuAccentCard
+import com.zerolag.livestudio.ui.components.kuPrimaryCtaBrush
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
 import com.zerolag.livestudio.ui.components.kuTopBarInsets
 import com.zerolag.livestudio.util.formatBitrate
@@ -115,7 +118,10 @@ fun StreamQualityScreen(
                 }
             }
 
-            KuSectionLabel(title = if (isVertical) "VERTICAL PRESET (9:16)" else "RESOLUTION PRESET")
+            KuSectionLabel(
+                title = if (isVertical) "VERTICAL PRESET (9:16)" else "RESOLUTION PRESET",
+                accent = KuAccent.PURPLE_MAGENTA
+            )
 
             if (isVertical) {
                 QualityOptionCard(
@@ -186,7 +192,7 @@ fun StreamQualityScreen(
             }
 
             Spacer(modifier = Modifier.height(4.dp))
-            KuSectionLabel(title = "CANVAS ORIENTATION")
+            KuSectionLabel(title = "CANVAS ORIENTATION", accent = KuAccent.PINK_ROSE)
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
@@ -207,7 +213,7 @@ fun StreamQualityScreen(
             }
 
             Spacer(modifier = Modifier.height(4.dp))
-            KuSectionLabel(title = "SCREEN SCALING")
+            KuSectionLabel(title = "SCREEN SCALING", accent = KuAccent.CYAN_BLUE)
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 scaleOptions.forEach { mode ->
@@ -265,7 +271,7 @@ fun StreamQualityScreen(
             }
 
             Spacer(modifier = Modifier.height(4.dp))
-            KuSectionLabel(title = "FRAME RATE (FPS)")
+            KuSectionLabel(title = "FRAME RATE (FPS)", accent = KuAccent.EMERALD_TEAL)
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 FilterChip(
@@ -291,16 +297,17 @@ fun StreamQualityScreen(
             }
 
             Spacer(modifier = Modifier.height(4.dp))
+            val isColorful = KuTheme.isColorful
             val snappedBitrateKbps = (snapMbpsToHalf(bitrateMbpsSlider) * 1000f).roundToInt()
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                KuSectionLabel(title = "TARGET VIDEO BITRATE")
+                KuSectionLabel(title = "TARGET VIDEO BITRATE", accent = KuAccent.AMBER_GOLD)
                 Text(
                     text = formatBitrate(snappedBitrateKbps),
-                    color = colors.primary,
+                    color = if (isColorful) KuAccent.CYAN_BLUE.start else colors.primary,
                     style = KuMonoMetricStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
                     modifier = Modifier.testTag("quality_bitrate_label")
                 )
@@ -313,8 +320,8 @@ fun StreamQualityScreen(
                 valueRange = 1f..20f,
                 steps = 37,
                 colors = SliderDefaults.colors(
-                    thumbColor = colors.primary,
-                    activeTrackColor = colors.primary
+                    thumbColor = if (isColorful) KuAccent.PURPLE_MAGENTA.start else colors.primary,
+                    activeTrackColor = if (isColorful) KuAccent.PURPLE_MAGENTA.start else colors.primary
                 ),
                 modifier = Modifier.testTag("quality_bitrate_slider")
             )
@@ -341,9 +348,13 @@ fun StreamQualityScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
+                    .then(
+                        if (isColorful) Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
+                        else Modifier
+                    )
                     .testTag("save_quality_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.primary,
+                    containerColor = if (isColorful) Color.Transparent else colors.primary,
                     contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(14.dp)
@@ -366,12 +377,19 @@ fun QualityOptionCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (enabled) colors.surface else colors.surface.copy(alpha = 0.5f))
-            .border(
-                width = if (isSelected) 1.5.dp else 1.dp,
-                color = if (isSelected) colors.primary else colors.border,
-                shape = RoundedCornerShape(16.dp)
+            .then(
+                if (enabled) {
+                    Modifier.kuAccentCard(KuAccent.PURPLE_MAGENTA, cornerRadius = 16.dp, selected = isSelected)
+                } else {
+                    Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(colors.surface.copy(alpha = 0.5f))
+                        .border(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) colors.primary else colors.border,
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                }
             )
             .clickable(enabled = enabled, onClick = onClick)
             .padding(16.dp),

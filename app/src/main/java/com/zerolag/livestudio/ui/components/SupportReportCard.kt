@@ -31,6 +31,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.theme.KuAccent
 import com.example.ui.theme.KuMonoFontFamily
 import com.example.ui.theme.KuTheme
 import com.zerolag.livestudio.util.CrashReportManager
@@ -86,7 +87,7 @@ fun SupportReportCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+            .kuColorfulBorder(if (hasCrashOrIssue) KuAccent.CORAL_ORANGE else KuAccent.PURPLE_MAGENTA, cornerRadius = 16.dp)
             .testTag("support_report_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
         shape = RoundedCornerShape(16.dp)
@@ -104,11 +105,13 @@ fun SupportReportCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.BugReport,
+                    KuGradientIconTile(
+                        icon = Icons.Rounded.BugReport,
                         contentDescription = "Session Report",
-                        tint = if (hasCrashOrIssue) colors.warningOrange else colors.primary,
-                        modifier = Modifier.size(22.dp)
+                        accent = if (hasCrashOrIssue) KuAccent.CORAL_ORANGE else KuAccent.PURPLE_MAGENTA,
+                        fallbackColor = if (hasCrashOrIssue) colors.warningOrange else colors.primary,
+                        size = 38.dp,
+                        iconSize = 20.dp
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {

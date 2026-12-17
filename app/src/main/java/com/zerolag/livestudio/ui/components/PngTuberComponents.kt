@@ -50,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -65,6 +66,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.ui.theme.KuAccent
 import com.example.ui.theme.KuTheme
 import com.zerolag.livestudio.data.models.PngTuberLayerConfig
 import com.zerolag.livestudio.data.models.PngTuberMovementStyle
@@ -276,10 +278,11 @@ fun PngTuberProfilePickerDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .safeDrawingPadding()
+                .kuColorfulBorder(KuAccent.AMBER_GOLD, cornerRadius = 22.dp)
                 .testTag("pngtuber_picker_dialog"),
             shape = RoundedCornerShape(22.dp),
             color = colors.surface,
-            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border)
+            border = if (KuTheme.isColorful) null else androidx.compose.foundation.BorderStroke(1.dp, colors.border)
         ) {
             Column(
                 modifier = Modifier
@@ -332,13 +335,7 @@ fun PngTuberProfilePickerDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (isSelected) colors.accentSoft else colors.surfaceElevated)
-                                .border(
-                                    1.dp,
-                                    if (isSelected) colors.primary else colors.border,
-                                    RoundedCornerShape(14.dp)
-                                )
+                                .kuAccentCard(KuAccent.AMBER_GOLD, cornerRadius = 14.dp, selected = isSelected)
                                 .clickable { onSelectProfile(profile) }
                                 .padding(horizontal = 12.dp, vertical = 10.dp)
                                 .testTag("pngtuber_picker_item_${profile.id}"),
@@ -426,9 +423,7 @@ fun PngTuberInspectorControls(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(colors.surfaceElevated)
-                .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+                .kuAccentCard(KuAccent.AMBER_GOLD, cornerRadius = 10.dp)
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
@@ -585,11 +580,23 @@ fun PngTuberInspectorControls(
                         .border(1.dp, colors.border, CircleShape)
                         .testTag("pngtuber_mic_meter")
                 ) {
+                    val meterModifier = if (KuTheme.isColorful) {
+                        Modifier.background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    KuAccent.EMERALD_TEAL.start,
+                                    if (isTriggered) KuAccent.AMBER_GOLD.start else KuAccent.CYAN_BLUE.start
+                                )
+                            )
+                        )
+                    } else {
+                        Modifier.background(if (isTriggered) colors.success else colors.primary)
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxHeight()
                             .fillMaxWidth(levelFrac)
-                            .background(if (isTriggered) colors.success else colors.primary)
+                            .then(meterModifier)
                     )
                     // Threshold marker
                     Box(

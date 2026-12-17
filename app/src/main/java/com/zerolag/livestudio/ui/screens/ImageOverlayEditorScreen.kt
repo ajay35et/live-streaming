@@ -26,7 +26,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.ui.theme.KuAccent
 import com.example.ui.theme.KuTheme
+import com.zerolag.livestudio.ui.components.kuColorfulBorder
+import com.zerolag.livestudio.ui.components.kuPrimaryCtaBrush
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
 import com.zerolag.livestudio.ui.components.kuTopBarInsets
 
@@ -72,13 +75,14 @@ fun ImageOverlayEditorScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            val isColorful = KuTheme.isColorful
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(200.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(colors.surface)
-                    .border(1.dp, colors.border, RoundedCornerShape(16.dp)),
+                    .kuColorfulBorder(KuAccent.EMERALD_TEAL, cornerRadius = 16.dp),
                 contentAlignment = Alignment.Center
             ) {
                 if (selectedImageUri != null) {
@@ -135,9 +139,16 @@ fun ImageOverlayEditorScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
+                    .then(
+                        if (isColorful && selectedImageUri != null) {
+                            Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
+                        } else {
+                            Modifier
+                        }
+                    )
                     .testTag("save_image_overlay_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.primary,
+                    containerColor = if (isColorful && selectedImageUri != null) Color.Transparent else colors.primary,
                     contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(14.dp)

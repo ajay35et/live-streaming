@@ -25,10 +25,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import com.example.ui.theme.KuAccent
 import com.example.ui.theme.KuTheme
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.PermissionStatus
 import com.google.accompanist.permissions.rememberMultiplePermissionsState
+import com.zerolag.livestudio.ui.components.KuGradientIconTile
+import com.zerolag.livestudio.ui.components.kuAccentCard
+import com.zerolag.livestudio.ui.components.kuPrimaryCtaBrush
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
 import com.zerolag.livestudio.ui.components.kuTopBarInsets
 import com.zerolag.livestudio.util.getStartupNormalRuntimePermissions
@@ -80,6 +86,7 @@ fun PermissionSetupScreen(
                 title = "Camera Access",
                 description = "Required for facecam and camera overlays",
                 icon = Icons.Rounded.CameraAlt,
+                accent = KuAccent.PURPLE_MAGENTA,
                 isGranted = permissionState.permissions.find { it.permission == Manifest.permission.CAMERA }?.status?.let {
                     it is PermissionStatus.Granted
                 } ?: false
@@ -89,6 +96,7 @@ fun PermissionSetupScreen(
                 title = "Microphone Access",
                 description = "Required for live voice and audio mixing",
                 icon = Icons.Rounded.Mic,
+                accent = KuAccent.PINK_ROSE,
                 isGranted = permissionState.permissions.find { it.permission == Manifest.permission.RECORD_AUDIO }?.status?.let {
                     it is PermissionStatus.Granted
                 } ?: false
@@ -99,6 +107,7 @@ fun PermissionSetupScreen(
                     title = "Notifications",
                     description = "Required for live stream controls and alerts",
                     icon = Icons.Rounded.Notifications,
+                    accent = KuAccent.AMBER_GOLD,
                     isGranted = permissionState.permissions.find { it.permission == Manifest.permission.POST_NOTIFICATIONS }?.status?.let {
                         it is PermissionStatus.Granted
                     } ?: false
@@ -109,11 +118,13 @@ fun PermissionSetupScreen(
                 title = "Screen Capture",
                 description = "Requested when you tap Start Live for gameplay",
                 icon = Icons.Rounded.ScreenShare,
+                accent = KuAccent.CYAN_BLUE,
                 isGranted = true
             )
 
             Spacer(modifier = Modifier.weight(1f))
 
+            val isColorful = KuTheme.isColorful
             Button(
                 onClick = {
                     if (permissionState.allPermissionsGranted) {
@@ -125,9 +136,13 @@ fun PermissionSetupScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
+                    .then(
+                        if (isColorful) Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
+                        else Modifier
+                    )
                     .testTag("grant_permissions_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.primary,
+                    containerColor = if (isColorful) Color.Transparent else colors.primary,
                     contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(14.dp)
@@ -147,21 +162,35 @@ fun PermissionCard(
     title: String,
     description: String,
     icon: ImageVector,
-    isGranted: Boolean
+    isGranted: Boolean,
+    accent: KuAccent = KuAccent.PURPLE_MAGENTA
 ) {
     val colors = KuTheme.colors
+    val isColorful = KuTheme.isColorful
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, colors.border, RoundedCornerShape(16.dp)),
-        colors = CardDefaults.cardColors(containerColor = colors.surface),
+            .kuAccentCard(accent, cornerRadius = 16.dp, selected = isGranted && isColorful),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
         shape = RoundedCornerShape(16.dp)
     ) {
         Row(
             modifier = Modifier.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(imageVector = icon, contentDescription = title, tint = colors.primary, modifier = Modifier.size(26.dp))
+            if (isColorful) {
+                KuGradientIconTile(
+                    icon = icon,
+                    contentDescription = title,
+                    accent = accent,
+                    fallbackColor = colors.primary,
+                    size = 40.dp,
+                    iconSize = 22.dp,
+                    cornerRadius = 12.dp
+                )
+            } else {
+                Icon(imageVector = icon, contentDescription = title, tint = colors.primary, modifier = Modifier.size(26.dp))
+            }
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(text = title, color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)

@@ -39,6 +39,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.KuAccent
+import com.example.ui.theme.KuCtaPink
+import com.example.ui.theme.KuCtaPurple
 import com.example.ui.theme.KuMonoMetricStyle
 import com.example.ui.theme.KuTheme
 import com.zerolag.livestudio.data.models.StreamState
@@ -80,8 +83,13 @@ fun KuBrandMark(
     modifier: Modifier = Modifier
 ) {
     val colors = KuTheme.colors
-    val gradient = remember(colors.primary, colors.secondary) {
-        Brush.linearGradient(listOf(colors.secondary, colors.primary))
+    val isColorful = KuTheme.isColorful
+    val gradient = remember(colors.primary, colors.secondary, isColorful) {
+        if (isColorful) {
+            Brush.linearGradient(listOf(KuCtaPink, KuCtaPurple))
+        } else {
+            Brush.linearGradient(listOf(colors.secondary, colors.primary))
+        }
     }
     Box(
         modifier = modifier
@@ -102,16 +110,42 @@ fun KuBrandMark(
 @Composable
 fun KuSectionLabel(
     title: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    accent: KuAccent? = null
 ) {
-    Text(
-        text = title,
-        color = KuTheme.colors.textMuted,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 0.8.sp,
-        modifier = modifier
-    )
+    val colors = KuTheme.colors
+    val isColorful = KuTheme.isColorful
+    if (isColorful && accent != null) {
+        Row(
+            modifier = modifier,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(rememberKuAccentBrush(accent))
+            )
+            Text(
+                text = title,
+                color = accent.start,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.8.sp
+            )
+        }
+    } else {
+        Text(
+            text = title,
+            color = colors.textMuted,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.8.sp,
+            modifier = modifier
+        )
+    }
 }
 
 val LocalKuTestWindowInsets = androidx.compose.runtime.staticCompositionLocalOf<WindowInsets?> { null }
@@ -134,12 +168,30 @@ fun BottomNavBar(
     onNavigate: (String) -> Unit
 ) {
     val colors = KuTheme.colors
+    val isColorful = KuTheme.isColorful
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(colors.surface)
     ) {
-        HorizontalDivider(thickness = 1.dp, color = colors.border.copy(alpha = 0.7f))
+        if (isColorful) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.5.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                KuCtaPurple.copy(alpha = 0.5f),
+                                KuCtaPink.copy(alpha = 0.5f),
+                                Color(0xFF14B8A6).copy(alpha = 0.5f)
+                            )
+                        )
+                    )
+            )
+        } else {
+            HorizontalDivider(thickness = 1.dp, color = colors.border.copy(alpha = 0.7f))
+        }
         NavigationBar(
             containerColor = colors.surface,
             tonalElevation = 0.dp,
@@ -148,6 +200,16 @@ fun BottomNavBar(
         ) {
             BOTTOM_NAV_ITEMS.forEach { (route, label, icon) ->
                 val isSelected = currentRoute == route
+                val unselectedColor = if (isColorful) {
+                    when (route) {
+                        "studio" -> Color(0xFFFF6B6B)
+                        "live" -> Color(0xFF14B8A6)
+                        "settings" -> Color(0xFFF59E0B)
+                        else -> colors.textMuted
+                    }
+                } else {
+                    colors.textMuted
+                }
                 NavigationBarItem(
                     selected = isSelected,
                     onClick = {
@@ -171,7 +233,7 @@ fun BottomNavBar(
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = colors.primary,
                         selectedTextColor = colors.primary,
-                        unselectedIconColor = colors.textMuted,
+                        unselectedIconColor = unselectedColor,
                         unselectedTextColor = colors.textMuted,
                         indicatorColor = colors.accentSoft
                     )
@@ -301,13 +363,19 @@ fun StudioHeader(
                     .minimumInteractiveComponentSize()
                     .clip(CircleShape)
                     .background(colors.surface)
-                    .border(1.dp, colors.border, CircleShape)
+                    .then(
+                        if (KuTheme.isColorful) {
+                            Modifier.kuColorfulBorder(KuAccent.AMBER_GOLD, cornerRadius = 50.dp)
+                        } else {
+                            Modifier.border(1.dp, colors.border, CircleShape)
+                        }
+                    )
                     .testTag("header_settings_button")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Settings,
                     contentDescription = "Settings",
-                    tint = colors.textPrimary,
+                    tint = if (KuTheme.isColorful) KuAccent.AMBER_GOLD.start else colors.textPrimary,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -353,12 +421,28 @@ fun AudioLevelMeter(
                 .clip(RoundedCornerShape(4.dp))
                 .background(colors.surfaceElevated)
         ) {
+            val isColorful = KuTheme.isColorful
+            val meterBrush = remember(colors.primary, colors.warningOrange, animatedLevel, isColorful) {
+                if (isColorful) {
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color(0xFF10B981),
+                            Color(0xFF84CC16),
+                            Color(0xFFF59E0B),
+                            Color(0xFFEF4444)
+                        )
+                    )
+                } else {
+                    val solid = if (animatedLevel > 0.85f) colors.warningOrange else colors.primary
+                    Brush.horizontalGradient(listOf(solid, solid))
+                }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
                     .fillMaxWidth(animatedLevel)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(if (animatedLevel > 0.85f) colors.warningOrange else colors.primary)
+                    .background(meterBrush)
             )
         }
     }
