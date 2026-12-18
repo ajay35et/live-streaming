@@ -2137,4 +2137,29 @@ class StudioCanvasCompositor(private val context: Context) {
             canvas.restore()
         }
     }
+
+    fun flushCaches() {
+        synchronized(imageCacheOrderLock) {
+            imageCache.values.forEach { bmp ->
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+            imageCache.clear()
+            imageCacheOrder.clear()
+        }
+        loadingImages.clear()
+        absentBuiltInDrawableUris.clear()
+        synchronized(configCacheLock) {
+            parsedConfigCache.clear()
+        }
+        synchronized(frameLock) {
+            screenFrameBitmap?.recycle()
+            screenFrameBitmap = null
+            screenFrameCanvas = null
+            pauseScreenBitmap?.recycle()
+            pauseScreenBitmap = null
+            latestCameraBitmap?.recycle()
+            latestCameraBitmap = null
+        }
+        Log.i(TAG, "StudioCanvasCompositor caches and frame buffers flushed.")
+    }
 }

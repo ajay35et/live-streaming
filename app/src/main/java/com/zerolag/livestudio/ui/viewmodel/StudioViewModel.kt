@@ -185,6 +185,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val oldMode = activeCanvasMode.value
         if (oldMode == targetMode) return true
 
+        engine.resetCanvasAndCachesForMode(targetMode)
+        val (w, h) = engine.canvasDimensions.value
+        val modeLabel = if (targetMode == CanvasMode.VERTICAL) "Vertical ($w x $h)" else "Landscape ($w x $h)"
+        android.widget.Toast.makeText(
+            getApplication(),
+            "Canvas reset: $modeLabel",
+            android.widget.Toast.LENGTH_SHORT
+        ).show()
+
         _selectedSceneId.value?.let { currentId ->
             prefs.saveLastActiveSceneIdSync(oldMode, currentId)
         }
@@ -198,7 +207,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             restartMediaFromStart = false,
             activeSceneId = null
         )
-        engine.setCanvasMode(targetMode)
         viewModelScope.launch {
             prefs.setActiveCanvasMode(targetMode)
         }

@@ -1084,11 +1084,23 @@ object SessionReportGenerator {
             }.trimEnd()
         )
 
+        val reconnectFailureSnap = StreamDiagnosticLogger.readReconnectFailureSnapshot(context)
+        val reconnectFailureBody = sanitizeAll(
+            buildString {
+                if (reconnectFailureSnap.isBlank()) {
+                    appendLine("(none)")
+                } else {
+                    appendLine(reconnectFailureSnap)
+                }
+            }.trimEnd()
+        )
+
         val fullReport = assembleBoundedReport(
             coreSectionsText = coreSectionsText,
             crashSectionBody = crashSectionBody,
             breadcrumbsBody = breadcrumbsBody,
             audioEventsBody = audioEventsBody,
+            reconnectFailureBody = reconnectFailureBody,
             maxBytes = MAX_REPORT_BYTES
         )
 
@@ -1105,11 +1117,13 @@ object SessionReportGenerator {
         crashSectionBody: String,
         breadcrumbsBody: String,
         audioEventsBody: String,
+        reconnectFailureBody: String,
         maxBytes: Int
     ): String {
         val eHeader = "\n\nE) LAST CRASH REPORT\n"
         val fHeader = "\n\nF) RECENT BREADCRUMBS\n"
         val gHeader = "\n\nG) AUDIO EVENTS\n"
+        val hHeader = "\n\nH) LAST DISCONNECT / RECONNECT FAILURE SNAPSHOT\n"
         val fullUnbounded = buildString {
             append(coreSectionsText)
             append(eHeader)
@@ -1118,22 +1132,26 @@ object SessionReportGenerator {
             append(breadcrumbsBody)
             append(gHeader)
             append(audioEventsBody)
+            append(hHeader)
+            append(reconnectFailureBody)
         }
         if (fullUnbounded.toByteArray(Charsets.UTF_8).size <= maxBytes) {
             return fullUnbounded
         }
 
-        // Preserve A..D (including every D HEALTH SAMPLES line) and G AUDIO EVENTS intact; trim F tail first, then E tail.
+        // Preserve A..D and G and H; trim F tail first, then E tail.
         val truncSuffix = "\n...(truncated to fit 300KB limit)"
 
         val coreBytes = coreSectionsText.toByteArray(Charsets.UTF_8).size
         val gHeaderBytes = gHeader.toByteArray(Charsets.UTF_8).size
+        val hHeaderBytes = hHeader.toByteArray(Charsets.UTF_8).size
+        val hBytes = reconnectFailureBody.toByteArray(Charsets.UTF_8).size + hHeaderBytes
         val efHeadersBytes = (eHeader + fHeader).toByteArray(Charsets.UTF_8).size
-        val maxAudioBudget = (maxBytes - coreBytes - gHeaderBytes - efHeadersBytes - 128).coerceAtLeast(0)
+        val maxAudioBudget = (maxBytes - coreBytes - gHeaderBytes - hBytes - efHeadersBytes - 128).coerceAtLeast(0)
         val finalG = truncateUtf8TailWithMarker(audioEventsBody, maxAudioBudget, truncSuffix)
         val gBytes = finalG.toByteArray(Charsets.UTF_8).size + gHeaderBytes
 
-        val budgetForEF = (maxBytes - coreBytes - efHeadersBytes - gBytes).coerceAtLeast(0)
+        val budgetForEF = (maxBytes - coreBytes - efHeadersBytes - gBytes - hBytes).coerceAtLeast(0)
 
         val crashBytes = crashSectionBody.toByteArray(Charsets.UTF_8).size
         val (finalE, finalF) = if (crashBytes + 64 <= budgetForEF) {
@@ -1154,6 +1172,8 @@ object SessionReportGenerator {
             append(finalF)
             append(gHeader)
             append(finalG)
+            append(hHeader)
+            append(reconnectFailureBody)
         }
     }
 

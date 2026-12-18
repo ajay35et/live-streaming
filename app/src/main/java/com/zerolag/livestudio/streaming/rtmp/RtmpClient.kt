@@ -154,6 +154,7 @@ class RtmpClient(
     var onRequestKeyframe: (() -> Unit)? = null
     var onReconnectedClockReset: ((newStreamStartTimeNanos: Long, bufferedOffsetMs: Long) -> Unit)? = null
     var onPipelineRestartRequired: (() -> Unit)? = null
+    var onReconnectFailed: ((reason: String, attempt: Int) -> Unit)? = null
     var isPausedProvider: () -> Boolean = { false }
 
     var isNetworkAvailableProvider: () -> Boolean = { true }
@@ -478,11 +479,11 @@ class RtmpClient(
             private set
 
         @Synchronized
-        fun reset(startTimeNanos: Long, totalBitrateKbps: Int) {
+        fun reset(startTimeNanos: Long, totalBitrateKbps: Int, initialTokensBytes: Double = -1.0) {
             streamStartTimeNanos = startTimeNanos
             targetTotalBitrateKbps = totalBitrateKbps.coerceAtLeast(128)
             val maxRateBps = (targetTotalBitrateKbps * 1000.0 / 8.0) * CATCHUP_BITRATE_MULTIPLIER
-            availableTokensBytes = maxOf(maxRateBps * 0.25, 64_000.0)
+            availableTokensBytes = if (initialTokensBytes >= 0.0) initialTokensBytes else maxOf(maxRateBps * 0.25, 64_000.0)
             lastRefillTimeNanos = if (startTimeNanos > 0L) startTimeNanos else elapsedRealtimeNanosProvider()
             rollingWindow.clear()
             maxMediaPtsSentMs = -1L
@@ -1114,9 +1115,17 @@ class RtmpClient(
 
         val nowNanos = elapsedRealtimeNanosProvider()
         streamStartTimeNanos = nowNanos
-        senderPacer.reset(nowNanos, currentBitrateSettingKbps + targetAudioBitrateKbps)
+        val reconnectTotalBitrate = currentBitrateSettingKbps + targetAudioBitrateKbps
+        val maxRateBytesPerSec = (reconnectTotalBitrate * 1000.0 / 8.0) * CATCHUP_BITRATE_MULTIPLIER
+        val maxBurstBytes = maxOf(maxRateBytesPerSec * 0.5, MIN_PACER_BURST_BYTES)
+        senderPacer.reset(nowNanos, reconnectTotalBitrate, initialTokensBytes = maxBurstBytes * 1.5)
+        pacerWaitStartNs = 0L
         onReconnectedClockReset?.invoke(nowNanos, 0L)
         onRequestKeyframe?.invoke()
+        clientScope.launch {
+            delay(250L)
+            onRequestKeyframe?.invoke()
+        }
 
         if (connectAttemptOverrideForTest == null) {
             startStatsLoop()
@@ -1551,6 +1560,7 @@ class RtmpClient(
                             "RECONNECT_FAIL",
                             "attempt=$attempt consecutiveFailures=$consecutiveReconnectFailures pipelineFailures=$consecutivePipelineFailures error=$safeErr"
                         )
+                        onReconnectFailed?.invoke(safeErr, attempt)
                         disconnectSocketAndLoopsOnly()
                         if (!isManualStop && isPipelineFailure &&
                             consecutivePipelineFailures > 0 &&
@@ -1599,6 +1609,7 @@ class RtmpClient(
                     sendRtmpChunkInternal(packet.csid, packet.messageTypeId, packet.streamId, packet.payload, packet.timestamp)
                     if (packet.isVideo && packet.isKeyframe) {
                         sessionKeyframeWrittenToSocket = true
+                        waitingForNextKeyframeAfterDrop = false
                         val kfNowMs = elapsedRealtimeNanosProvider() / 1_000_000L
                         lastKeyframeSocketWriteElapsedMs = kfNowMs
                         continuousVideoDropSinceMs = 0L
@@ -1646,7 +1657,7 @@ class RtmpClient(
         isRunning: () -> Boolean = { isSenderRunning },
         sleepFn: (Long) -> Unit = { Thread.sleep(it) }
     ): Boolean {
-        if (packet.isHeader) return false
+        if (packet.isHeader || awaitingReconnectConfirm) return false
         val waitStartNs = elapsedRealtimeNanosProvider()
         pacerWaitStartNs = waitStartNs
         var capped = false

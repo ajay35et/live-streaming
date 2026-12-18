@@ -286,4 +286,20 @@ class OrientationAndCompositorTest {
         portraitBmp.recycle()
         outputBmp.recycle()
     }
+
+    @Test
+    fun testAutomaticModeSwitchCacheFlushAndCanvasReset() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val engine = RtmpStreamEngine.getInstance(context)
+
+        engine.resetCanvasAndCachesForMode(com.zerolag.livestudio.data.models.CanvasMode.VERTICAL)
+        assertEquals(com.zerolag.livestudio.data.models.CanvasMode.VERTICAL, engine.activeCanvasMode.value)
+        val (vW, vH) = engine.canvasDimensions.value
+        assertTrue("Vertical canvas height must be > width, got ${vW}x${vH}", vH > vW)
+
+        engine.resetCanvasAndCachesForMode(com.zerolag.livestudio.data.models.CanvasMode.LANDSCAPE)
+        assertEquals(com.zerolag.livestudio.data.models.CanvasMode.LANDSCAPE, engine.activeCanvasMode.value)
+        val (lW, lH) = engine.canvasDimensions.value
+        assertTrue("Landscape canvas width must be > height, got ${lW}x${lH}", lW > lH)
+    }
 }

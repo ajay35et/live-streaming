@@ -1,6 +1,8 @@
 package com.zerolag.livestudio.util
 
+import android.content.Context
 import com.zerolag.livestudio.data.models.StreamState
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.ArrayDeque
 import java.util.Date
@@ -312,5 +314,57 @@ object StreamDiagnosticLogger {
         synchronized(lock) {
             entries.clear()
         }
+    }
+
+    fun persistReconnectFailureSnapshot(
+        context: Context,
+        reason: String,
+        attempt: Int,
+        queueSize: Int,
+        abrSetting: Int,
+        lastKeyframeSize: Long,
+        pacerWaitCount: Int
+    ) {
+        try {
+            val appCtx = context.applicationContext
+            val file = File(appCtx.filesDir, "last_reconnect_failure.txt")
+            val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date(wallTimeProvider()))
+            val recentLines = getRecentLinesText(25)
+            val content = buildString {
+                appendLine("Timestamp: $timestamp")
+                appendLine("Failure Reason: ${sanitize(reason)}")
+                appendLine("Attempt: $attempt | Queue Size: $queueSize | ABR: ${abrSetting}kbps | Last Keyframe: ${lastKeyframeSize / 1024L}KB | Pacer Wait Count: $pacerWaitCount")
+                appendLine("--- Last 25 Diagnostic Lines ---")
+                appendLine(sanitize(recentLines))
+            }
+            val tempFile = File(appCtx.filesDir, "last_reconnect_failure.tmp")
+            tempFile.writeText(content, Charsets.UTF_8)
+            if (file.exists()) {
+                file.delete()
+            }
+            tempFile.renameTo(file)
+        } catch (_: Throwable) {}
+    }
+
+    fun readReconnectFailureSnapshot(context: Context): String {
+        return try {
+            val appCtx = context.applicationContext
+            val file = File(appCtx.filesDir, "last_reconnect_failure.txt")
+            if (file.exists() && file.length() > 0L) {
+                file.readText(charset("UTF-8")).trim()
+            } else {
+                ""
+            }
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    fun clearReconnectFailureSnapshot(context: Context) {
+        try {
+            val appCtx = context.applicationContext
+            val file = File(appCtx.filesDir, "last_reconnect_failure.txt")
+            if (file.exists()) file.delete()
+        } catch (_: Throwable) {}
     }
 }

@@ -682,4 +682,36 @@ class SessionReportGeneratorTest {
         // Health sample must NOT be truncated
         assertTrue(text.contains("vbytes/abytes=85000/15000"))
     }
+
+    @Test
+    fun persistedReconnectFailureSnapshot_appearsInSectionH_andClearsCorrectly() {
+        StreamDiagnosticLogger.clearReconnectFailureSnapshot(context)
+
+        // Before persistence, report Section H should show (none)
+        val report1 = SessionReportGenerator.buildReport(context)
+        assertTrue(report1.fullText.contains("H) LAST DISCONNECT / RECONNECT FAILURE SNAPSHOT"))
+        assertTrue(report1.fullText.contains("(none)"))
+
+        // Persist a failure snapshot
+        StreamDiagnosticLogger.persistReconnectFailureSnapshot(
+            context = context,
+            reason = "No keyframe or socket send progress within 8s",
+            attempt = 2,
+            queueSize = 44,
+            abrSetting = 2500,
+            lastKeyframeSize = 512_000L,
+            pacerWaitCount = 5
+        )
+
+        val report2 = SessionReportGenerator.buildReport(context)
+        assertTrue(report2.fullText.contains("H) LAST DISCONNECT / RECONNECT FAILURE SNAPSHOT"))
+        assertTrue(report2.fullText.contains("No keyframe or socket send progress within 8s"))
+        assertTrue(report2.fullText.contains("Attempt: 2"))
+        assertTrue(report2.fullText.contains("Queue Size: 44"))
+
+        // Clear snapshot
+        StreamDiagnosticLogger.clearReconnectFailureSnapshot(context)
+        val report3 = SessionReportGenerator.buildReport(context)
+        assertTrue(report3.fullText.contains("(none)"))
+    }
 }

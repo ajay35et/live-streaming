@@ -140,7 +140,19 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         }
     }
 
-    val rtmpClient = RtmpClient()
+    val rtmpClient = RtmpClient().apply {
+        onReconnectFailed = { reason, attempt ->
+            StreamDiagnosticLogger.persistReconnectFailureSnapshot(
+                context = context,
+                reason = reason,
+                attempt = attempt,
+                queueSize = pendingQueueSize,
+                abrSetting = getCurrentBitrateSettingKbps(),
+                lastKeyframeSize = getLastKeyframeSizeBytes(),
+                pacerWaitCount = 0
+            )
+        }
+    }
     val compositor = StudioCanvasCompositor(context)
 
     private var videoEncoder: VideoEncoder? = null
@@ -743,6 +755,37 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         }
         updateCanvasSizeFromProfile(_currentProfile.value)
         return true
+    }
+
+    fun resetCanvasAndCachesForMode(targetMode: CanvasMode) {
+        if (isSessionLive()) return
+        _activeCanvasMode.value = targetMode
+        studioPrefs.saveActiveCanvasModeSync(targetMode)
+        compositor.flushCaches()
+        browserLayerManager.releaseAll()
+        videoPlayerManager.releaseAll()
+        gifPlayerManager.releaseAll()
+        videoEncoder?.stop()
+        videoEncoder = null
+
+        val profile = _currentProfile.value
+        val resolution = profile?.resolution ?: "720p"
+        val orientation = normalizeStreamOrientation(profile?.streamOrientation)
+        val activeScale = resolveActiveScaleMode()
+        val (srcW, srcH) = getEffectiveSourceSize()
+        val (w, h) = computeStreamOutputDimensions(
+            resolution = resolution,
+            streamOrientation = orientation,
+            scaleMode = activeScale,
+            sourceWidth = srcW,
+            sourceHeight = srcH,
+            matchSourceSupportedChecker = ::isVideoSizeSupported,
+            canvasMode = targetMode
+        )
+        compositor.setCanvasSize(w, h)
+        videoPlayerManager.updateStreamCanvasDimensions(w, h)
+        _canvasDimensions.value = w to h
+        Log.i(TAG, "Automatic Hard Reset on Mode Switch to ${targetMode.id}: Canvas reset to ${w}x${h}")
     }
 
     fun setScreenScaleMode(mode: ScreenScaleMode) {
@@ -1835,6 +1878,21 @@ class RtmpStreamEngine private constructor(private val context: Context) {
             canvasMode = activeCanvasMode
         )
 
+        // Pre-Start Orientation Sanity Guard
+        if (activeCanvasMode == CanvasMode.LANDSCAPE && width <= height) {
+            Log.w(TAG, "CANVAS_MODE_AUTO_CORRECTED: Landscape mode expected width > height, got ${width}x${height}. Swapping dimensions.")
+            StreamDiagnosticLogger.logEvent("CANVAS_MODE_AUTO_CORRECTED", "mode=LANDSCAPE mismatch ${width}x${height} swapped")
+            val temp = width
+            width = height
+            height = temp
+        } else if (activeCanvasMode == CanvasMode.VERTICAL && height <= width) {
+            Log.w(TAG, "CANVAS_MODE_AUTO_CORRECTED: Vertical mode expected height > width, got ${width}x${height}. Swapping dimensions.")
+            StreamDiagnosticLogger.logEvent("CANVAS_MODE_AUTO_CORRECTED", "mode=VERTICAL mismatch ${width}x${height} swapped")
+            val temp = width
+            width = height
+            height = temp
+        }
+
         val profileFps = normalizedProfile.fps.coerceAtLeast(15)
         renderTargetFps = profileFps
         adaptivePerformanceManager.reset(profileFps)
@@ -2804,6 +2862,14 @@ class RtmpStreamEngine private constructor(private val context: Context) {
         _dualMicDiagnostics.value = DualMicDiagnostics(
             echoCancellationMode = resolveEffectiveEchoCancellationMode()
         )
+
+        // Clean Teardown on Stream Stop: flush compositor caches and reset canvas dimensions
+        compositor.flushCaches()
+        browserLayerManager.releaseAll()
+        val mode = _activeCanvasMode.value
+        val (defW, defH) = computeStandardDimensions("720p", "LANDSCAPE", mode)
+        compositor.setCanvasSize(defW, defH)
+        _canvasDimensions.value = defW to defH
 
         rtmpClient.onBitrateAdjusted = null
         rtmpClient.stopPublishingAndAwait()
