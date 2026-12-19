@@ -42,7 +42,13 @@ fun Modifier.kuAccentCard(
     selected: Boolean = false
 ): Modifier = composed {
     val colors = KuTheme.colors
-    if (KuTheme.isFresh) {
+    if (KuTheme.isTrendy) {
+        trendyCard(
+            cornerRadius = if (cornerRadius == 16.dp || cornerRadius == 18.dp || cornerRadius == 20.dp) 24.dp else cornerRadius,
+            selected = selected,
+            selectedBorderColor = kuAccentToTrendyAccent(accent, colors)
+        )
+    } else if (KuTheme.isFresh) {
         freshCard(
             cornerRadius = if (cornerRadius == 16.dp || cornerRadius == 18.dp) 20.dp else cornerRadius,
             selected = selected,
@@ -93,6 +99,13 @@ fun Modifier.kuColorfulBorder(
     val colors = KuTheme.colors
     val shape: Shape = RoundedCornerShape(cornerRadius)
     when {
+        KuTheme.isTrendy -> {
+            if (colors.isDark) {
+                border(width = width, color = colors.border.copy(alpha = 0.7f), shape = shape)
+            } else {
+                this
+            }
+        }
         KuTheme.isFresh -> {
             if (colors.isDark) {
                 border(width = width, color = colors.border, shape = shape)
@@ -143,14 +156,18 @@ fun KuGradientIconTile(
     val colors = KuTheme.colors
     val isColorful = KuTheme.isColorful
     val isFresh = KuTheme.isFresh
-    val shape = RoundedCornerShape(cornerRadius)
+    val isTrendy = KuTheme.isTrendy
+    val shape = RoundedCornerShape(if (isTrendy) (cornerRadius + 2.dp) else cornerRadius)
     val freshColor = kuAccentToFreshColor(accent, colors)
+    val trendyPastel = kuAccentToTrendyPastel(accent, colors)
+    val trendyAccent = kuAccentToTrendyAccent(accent, colors)
     Box(
         modifier = modifier
             .size(size)
             .clip(shape)
             .then(
                 when {
+                    isTrendy -> Modifier.background(trendyPastel)
                     isFresh -> Modifier.background(freshColor)
                     isColorful -> Modifier.background(rememberKuAccentBrush(accent))
                     else -> Modifier.background(fallbackColor.copy(alpha = 0.16f))
@@ -161,7 +178,11 @@ fun KuGradientIconTile(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = if (isColorful || isFresh) Color.White else fallbackColor,
+            tint = when {
+                isTrendy -> trendyAccent
+                isColorful || isFresh -> Color.White
+                else -> fallbackColor
+            },
             modifier = Modifier.size(iconSize)
         )
     }

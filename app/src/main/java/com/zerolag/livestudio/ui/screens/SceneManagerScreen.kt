@@ -40,6 +40,7 @@ import com.zerolag.livestudio.data.models.SceneEntity
 import com.zerolag.livestudio.data.models.SourceEntity
 import com.zerolag.livestudio.ui.components.FreshScreenHeader
 import com.zerolag.livestudio.ui.components.KuGradientIconTile
+import com.zerolag.livestudio.ui.components.TrendyScreenHeader
 import com.zerolag.livestudio.ui.components.kuAccentCard
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
 import com.zerolag.livestudio.ui.components.kuTopBarInsets
@@ -65,10 +66,45 @@ fun SceneManagerScreen(
     var renameSceneText by remember { mutableStateOf("") }
 
     val isFresh = KuTheme.isFresh
+    val isTrendy = KuTheme.isTrendy
 
     Scaffold(
         topBar = {
-            if (isFresh) {
+            if (isTrendy) {
+                TrendyScreenHeader(
+                    title = "Scene Manager",
+                    onBack = onBack,
+                    titleContent = {
+                        Column {
+                            Text(
+                                text = "Scene Manager",
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 20.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = activeCanvasMode.displayLabel,
+                                color = colors.textMuted,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = { showCreateDialog = true },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("add_scene_button")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "Add Scene", tint = colors.textPrimary)
+                        }
+                    }
+                )
+            } else if (isFresh) {
                 FreshScreenHeader(
                     title = "Scene Manager",
                     onBack = onBack,
@@ -185,7 +221,7 @@ fun SceneManagerScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.weight(1f)
                             ) {
-                                if (isColorful || isFresh) {
+                                if (isColorful || isFresh || isTrendy) {
                                     KuGradientIconTile(
                                         icon = Icons.Rounded.Layers,
                                         contentDescription = null,
@@ -213,9 +249,10 @@ fun SceneManagerScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(if (isFresh) 999.dp else 8.dp))
+                                        .clip(RoundedCornerShape(if (isFresh || isTrendy) 999.dp else 8.dp))
                                         .then(
                                             when {
+                                                isTrendy -> Modifier.background(colors.trendyGreen)
                                                 isFresh -> Modifier.background(colors.freshPurple)
                                                 isColorful -> Modifier.background(Brush.horizontalGradient(listOf(KuCtaPurple, KuCtaPink)))
                                                 else -> Modifier.background(colors.primary)
@@ -223,7 +260,12 @@ fun SceneManagerScreen(
                                         )
                                         .padding(horizontal = 8.dp, vertical = 4.dp)
                                 ) {
-                                    Text("ACTIVE", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "ACTIVE",
+                                        color = if (isTrendy) colors.trendyAccentGreen else Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }
@@ -393,12 +435,13 @@ fun SourceManagerScreen(
 ) {
     val colors = KuTheme.colors
     val isFresh = KuTheme.isFresh
+    val isTrendy = KuTheme.isTrendy
     Scaffold(
         topBar = {
-            if (isFresh) {
-                FreshScreenHeader(title = "Layer & Source Manager", onBack = onBack)
-            } else {
-                TopAppBar(
+            when {
+                isTrendy -> TrendyScreenHeader(title = "Layer & Source Manager", onBack = onBack)
+                isFresh -> FreshScreenHeader(title = "Layer & Source Manager", onBack = onBack)
+                else -> TopAppBar(
                     title = { Text("Layer & Source Manager", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
                     navigationIcon = {
                         IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
@@ -426,7 +469,7 @@ fun SourceManagerScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .kuAccentCard(KuAccent.CYAN_BLUE, cornerRadius = 14.dp, selected = source.isVisible && (isColorful || isFresh))
+                            .kuAccentCard(KuAccent.CYAN_BLUE, cornerRadius = 14.dp, selected = source.isVisible && (isColorful || isFresh || isTrendy))
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -436,6 +479,7 @@ fun SourceManagerScreen(
                                 Icons.Rounded.DragHandle,
                                 contentDescription = "Reorder",
                                 tint = when {
+                                    isTrendy -> colors.trendyAccentBlue
                                     isFresh -> colors.freshBlue
                                     isColorful -> KuAccent.CYAN_BLUE.start
                                     else -> colors.textMuted

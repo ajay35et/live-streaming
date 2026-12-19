@@ -88,8 +88,10 @@ fun KuBrandMark(
     val colors = KuTheme.colors
     val isColorful = KuTheme.isColorful
     val isFresh = KuTheme.isFresh
-    val gradient = remember(colors.primary, colors.secondary, colors.freshPurple, isColorful, isFresh) {
+    val isTrendy = KuTheme.isTrendy
+    val gradient = remember(colors.primary, colors.secondary, colors.freshPurple, colors.trendyPillBg, isColorful, isFresh, isTrendy) {
         when {
+            isTrendy -> Brush.linearGradient(listOf(colors.trendyPillBg, colors.trendyPillBg))
             isFresh -> Brush.linearGradient(listOf(colors.freshPurple, colors.freshPurple))
             isColorful -> Brush.linearGradient(listOf(KuCtaPink, KuCtaPurple))
             else -> Brush.linearGradient(listOf(colors.secondary, colors.primary))
@@ -98,14 +100,14 @@ fun KuBrandMark(
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(size * 0.29f))
+            .clip(RoundedCornerShape(if (isTrendy) size * 0.34f else size * 0.29f))
             .background(gradient),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = Icons.Rounded.PlayArrow,
             contentDescription = "KU LIVE Logo",
-            tint = Color.White,
+            tint = if (isTrendy) colors.trendyPillContent else Color.White,
             modifier = Modifier.size(size * 0.6f)
         )
     }
@@ -120,7 +122,18 @@ fun KuSectionLabel(
     val colors = KuTheme.colors
     val isColorful = KuTheme.isColorful
     val isFresh = KuTheme.isFresh
+    val isTrendy = KuTheme.isTrendy
     when {
+        isTrendy -> {
+            Text(
+                text = title,
+                color = colors.textMuted,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.0.sp,
+                modifier = modifier
+            )
+        }
         isFresh -> {
             Row(
                 modifier = modifier,
@@ -202,6 +215,55 @@ fun BottomNavBar(
     val colors = KuTheme.colors
     val isColorful = KuTheme.isColorful
     val isFresh = KuTheme.isFresh
+    val isTrendy = KuTheme.isTrendy
+    if (isTrendy) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.surface)
+        ) {
+            HorizontalDivider(thickness = 1.dp, color = colors.border)
+            NavigationBar(
+                containerColor = colors.surface,
+                tonalElevation = 0.dp,
+                windowInsets = kuBottomBarInsets(),
+                modifier = Modifier.testTag("bottom_nav_bar")
+            ) {
+                BOTTOM_NAV_ITEMS.forEach { (route, label, icon) ->
+                    val isSelected = currentRoute == route
+                    NavigationBarItem(
+                        selected = isSelected,
+                        onClick = {
+                            if (!isSelected) {
+                                onNavigate(route)
+                            }
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = label
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = label,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = colors.textPrimary,
+                            selectedTextColor = colors.textPrimary,
+                            unselectedIconColor = colors.textMuted,
+                            unselectedTextColor = colors.textMuted,
+                            indicatorColor = colors.trendyGreen
+                        )
+                    )
+                }
+            }
+        }
+        return
+    }
     if (isFresh) {
         val barShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
         Box(
@@ -485,6 +547,7 @@ fun StudioHeader(
     }
 
     val isFresh = KuTheme.isFresh
+    val isTrendy = KuTheme.isTrendy
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -535,18 +598,29 @@ fun StudioHeader(
                 streamState == StreamState.IDLE || streamState == StreamState.ENDING -> colors.freshGreen
                 else -> colors.freshOrange
             }
+            val trendyChipBg = when {
+                isLive -> colors.trendyPink
+                streamState == StreamState.IDLE || streamState == StreamState.ENDING -> colors.trendyGreen
+                else -> colors.trendyPeach
+            }
+            val trendyChipText = when {
+                isLive -> colors.trendyAccentPink
+                streamState == StreamState.IDLE || streamState == StreamState.ENDING -> colors.trendyAccentGreen
+                else -> colors.trendyAccentOrange
+            }
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(999.dp))
                     .background(
                         when {
+                            isTrendy -> trendyChipBg
                             isFresh -> freshChipBg
                             isLive -> colors.liveRed.copy(alpha = 0.14f)
                             else -> colors.surface
                         }
                     )
                     .then(
-                        if (isFresh) {
+                        if (isFresh || isTrendy) {
                             Modifier
                         } else {
                             Modifier.border(
@@ -556,7 +630,7 @@ fun StudioHeader(
                             )
                         }
                     )
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = if (isTrendy) 12.dp else 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -565,11 +639,12 @@ fun StudioHeader(
                         .size(8.dp)
                         .clip(CircleShape)
                         .graphicsLayer { alpha = liveDotAlpha }
-                        .background(statusColor)
+                        .background(if (isTrendy) trendyChipText else statusColor)
                 )
                 Text(
                     text = statusText,
                     color = when {
+                        isTrendy -> trendyChipText
                         isFresh -> freshChipText
                         isLive -> colors.liveRed
                         else -> colors.textPrimary
@@ -584,10 +659,10 @@ fun StudioHeader(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .then(
-                        if (isFresh) {
-                            Modifier.freshCard(cornerRadius = 50.dp)
-                        } else {
-                            Modifier
+                        when {
+                            isTrendy -> Modifier.trendyCard(cornerRadius = 50.dp)
+                            isFresh -> Modifier.freshCard(cornerRadius = 50.dp)
+                            else -> Modifier
                                 .clip(CircleShape)
                                 .background(colors.surface)
                                 .then(
@@ -605,6 +680,7 @@ fun StudioHeader(
                     imageVector = Icons.Rounded.Settings,
                     contentDescription = "Settings",
                     tint = when {
+                        isTrendy -> colors.textPrimary
                         isFresh -> colors.freshPurple
                         KuTheme.isColorful -> KuAccent.AMBER_GOLD.start
                         else -> colors.textPrimary
@@ -648,7 +724,30 @@ fun AudioLevelMeter(
         }
         Spacer(modifier = Modifier.height(6.dp))
         val isFresh = KuTheme.isFresh
-        if (isFresh) {
+        val isTrendy = KuTheme.isTrendy
+        if (isTrendy) {
+            val barColor = when {
+                animatedLevel > 0.85f -> colors.trendyAccentPink
+                label.contains("Mic", ignoreCase = true) -> colors.trendyAccentPink
+                label.contains("Game", ignoreCase = true) || label.contains("System", ignoreCase = true) -> colors.trendyAccentBlue
+                else -> colors.trendyAccentGreen
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .clip(CircleShape)
+                    .background(colors.surfaceElevated)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(animatedLevel)
+                        .clip(CircleShape)
+                        .background(barColor)
+                )
+            }
+        } else if (isFresh) {
             val segments = 10
             val accentColor = if (label.contains("Mic", ignoreCase = true)) colors.freshPink else colors.freshBlue
             Row(

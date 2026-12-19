@@ -270,6 +270,7 @@ fun PngTuberProfilePickerDialog(
 ) {
     val colors = KuTheme.colors
     val isFresh = KuTheme.isFresh
+    val isTrendy = KuTheme.isTrendy
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -280,13 +281,16 @@ fun PngTuberProfilePickerDialog(
                 .padding(horizontal = 20.dp)
                 .safeDrawingPadding()
                 .then(
-                    if (isFresh) Modifier.freshCard(cornerRadius = 24.dp)
-                    else Modifier.kuColorfulBorder(KuAccent.AMBER_GOLD, cornerRadius = 22.dp)
+                    when {
+                        isTrendy -> Modifier.trendyCard(cornerRadius = 26.dp)
+                        isFresh -> Modifier.freshCard(cornerRadius = 24.dp)
+                        else -> Modifier.kuColorfulBorder(KuAccent.AMBER_GOLD, cornerRadius = 22.dp)
+                    }
                 )
                 .testTag("pngtuber_picker_dialog"),
-            shape = RoundedCornerShape(if (isFresh) 24.dp else 22.dp),
-            color = if (isFresh) Color.Transparent else colors.surface,
-            border = if (KuTheme.isColorful || isFresh) null else androidx.compose.foundation.BorderStroke(1.dp, colors.border)
+            shape = RoundedCornerShape(if (isTrendy) 26.dp else if (isFresh) 24.dp else 22.dp),
+            color = if (isFresh || isTrendy) Color.Transparent else colors.surface,
+            border = if (KuTheme.isColorful || isFresh || isTrendy) null else androidx.compose.foundation.BorderStroke(1.dp, colors.border)
         ) {
             Column(
                 modifier = Modifier
@@ -468,6 +472,7 @@ fun PngTuberInspectorControls(
             fontWeight = FontWeight.SemiBold
         )
         val isFresh = KuTheme.isFresh
+        val isTrendy = KuTheme.isTrendy
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -478,10 +483,15 @@ fun PngTuberInspectorControls(
                     selected = selected,
                     onClick = { onUpdateConfig(config.copy(movementStyle = style)) },
                     label = { Text(style.label, fontSize = 11.sp) },
-                    border = if (isFresh) null else FilterChipDefaults.filterChipBorder(enabled = true, selected = selected),
+                    shape = if (isTrendy) RoundedCornerShape(999.dp) else FilterChipDefaults.shape,
+                    border = if (isFresh || isTrendy) null else FilterChipDefaults.filterChipBorder(enabled = true, selected = selected),
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
-                        selectedLabelColor = Color.White,
+                        selectedContainerColor = when {
+                            isTrendy -> colors.trendyPillBg
+                            isFresh -> colors.freshPurple
+                            else -> colors.primary
+                        },
+                        selectedLabelColor = if (isTrendy) colors.trendyPillContent else Color.White,
                         containerColor = colors.surfaceElevated,
                         labelColor = colors.textPrimary
                     ),
@@ -583,6 +593,7 @@ fun PngTuberInspectorControls(
                         .testTag("pngtuber_mic_meter")
                 ) {
                     val meterModifier = when {
+                        isTrendy -> Modifier.background(if (isTriggered) colors.trendyAccentGreen else colors.trendyAccentPurple)
                         isFresh -> Modifier.background(if (isTriggered) colors.freshGreen else colors.freshPurple)
                         KuTheme.isColorful -> Modifier.background(
                             Brush.horizontalGradient(

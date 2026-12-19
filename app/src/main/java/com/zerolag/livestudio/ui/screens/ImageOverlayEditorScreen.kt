@@ -29,12 +29,15 @@ import coil.request.ImageRequest
 import com.example.ui.theme.KuAccent
 import com.example.ui.theme.KuTheme
 import com.zerolag.livestudio.ui.components.FreshScreenHeader
+import com.zerolag.livestudio.ui.components.TrendyScreenHeader
 import com.zerolag.livestudio.ui.components.freshCard
 import com.zerolag.livestudio.ui.components.freshPrimaryButton
 import com.zerolag.livestudio.ui.components.kuColorfulBorder
 import com.zerolag.livestudio.ui.components.kuPrimaryCtaBrush
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
 import com.zerolag.livestudio.ui.components.kuTopBarInsets
+import com.zerolag.livestudio.ui.components.trendyCard
+import com.zerolag.livestudio.ui.components.trendyPillButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -53,13 +56,14 @@ fun ImageOverlayEditorScreen(
     }
 
     val isFresh = KuTheme.isFresh
+    val isTrendy = KuTheme.isTrendy
 
     Scaffold(
         topBar = {
-            if (isFresh) {
-                FreshScreenHeader(title = "Image Overlay", onBack = onBack)
-            } else {
-                TopAppBar(
+            when {
+                isTrendy -> TrendyScreenHeader(title = "Image Overlay", onBack = onBack)
+                isFresh -> FreshScreenHeader(title = "Image Overlay", onBack = onBack)
+                else -> TopAppBar(
                     title = { Text("Image Overlay", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
                     navigationIcon = {
                         IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
@@ -90,10 +94,10 @@ fun ImageOverlayEditorScreen(
                     .fillMaxWidth()
                     .height(200.dp)
                     .then(
-                        if (isFresh) {
-                            Modifier.freshCard(cornerRadius = 20.dp)
-                        } else {
-                            Modifier
+                        when {
+                            isTrendy -> Modifier.trendyCard(cornerRadius = 24.dp)
+                            isFresh -> Modifier.freshCard(cornerRadius = 20.dp)
+                            else -> Modifier
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(colors.surface)
                                 .kuColorfulBorder(KuAccent.EMERALD_TEAL, cornerRadius = 16.dp)
@@ -137,7 +141,7 @@ fun ImageOverlayEditorScreen(
                     .fillMaxWidth()
                     .height(48.dp)
                     .testTag("select_image_button"),
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(if (isTrendy) 999.dp else 14.dp)
             ) {
                 Text("Select Image from Gallery", fontWeight = FontWeight.Bold)
             }
@@ -154,9 +158,10 @@ fun ImageOverlayEditorScreen(
                 enabled = selectedImageUri != null,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(if (isTrendy) 58.dp else 52.dp)
                     .then(
                         when {
+                            isTrendy -> Modifier.trendyPillButton(colors.trendyPillBg, enabled = selectedImageUri != null)
                             isFresh -> Modifier.freshPrimaryButton(colors.freshPurple, cornerRadius = 16.dp, enabled = selectedImageUri != null)
                             isColorful && selectedImageUri != null -> Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
                             else -> Modifier
@@ -164,12 +169,12 @@ fun ImageOverlayEditorScreen(
                     )
                     .testTag("save_image_overlay_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isFresh || (isColorful && selectedImageUri != null)) Color.Transparent else colors.primary,
-                    contentColor = Color.White,
-                    disabledContainerColor = if (isFresh) Color.Transparent else colors.primary.copy(alpha = 0.45f),
-                    disabledContentColor = Color.White
+                    containerColor = if (isTrendy || isFresh || (isColorful && selectedImageUri != null)) Color.Transparent else colors.primary,
+                    contentColor = if (isTrendy) colors.trendyPillContent else Color.White,
+                    disabledContainerColor = if (isTrendy || isFresh) Color.Transparent else colors.primary.copy(alpha = 0.45f),
+                    disabledContentColor = if (isTrendy) colors.trendyPillContent.copy(alpha = 0.7f) else Color.White
                 ),
-                shape = RoundedCornerShape(if (isFresh) 16.dp else 14.dp)
+                shape = RoundedCornerShape(if (isTrendy) 999.dp else if (isFresh) 16.dp else 14.dp)
             ) {
                 Text("Add Image Overlay", fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }

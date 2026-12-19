@@ -24,7 +24,7 @@ import androidx.core.view.WindowCompat
 val LocalKuColors = staticCompositionLocalOf { DarkKuColors }
 val LocalKuSpacing = staticCompositionLocalOf { KuSpacing() }
 val LocalKuReducedMotion = staticCompositionLocalOf { false }
-val LocalKuStyle = staticCompositionLocalOf { KuStyle.DEFAULT }
+val LocalKuStyle = staticCompositionLocalOf { KuStyle.DEFAULT_APP_STYLE }
 
 object KuTheme {
     val colors: KuColors
@@ -56,16 +56,21 @@ object KuTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalKuStyle.current == KuStyle.FRESH
+
+    val isTrendy: Boolean
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalKuStyle.current == KuStyle.TRENDY
 }
 
 private fun KuColors.toMaterialColorScheme() = if (isDark) {
     darkColorScheme(
         primary = primary,
-        onPrimary = Color.White,
+        onPrimary = onPrimary,
         primaryContainer = accentSoft,
         onPrimaryContainer = onAccentSoft,
         secondary = secondary,
-        onSecondary = Color.White,
+        onSecondary = onPrimary,
         secondaryContainer = surfaceElevated,
         onSecondaryContainer = textPrimary,
         background = background,
@@ -82,7 +87,7 @@ private fun KuColors.toMaterialColorScheme() = if (isDark) {
 } else {
     lightColorScheme(
         primary = primary,
-        onPrimary = Color.White,
+        onPrimary = onPrimary,
         primaryContainer = accentSoft,
         onPrimaryContainer = onAccentSoft,
         secondary = secondary,
@@ -106,7 +111,7 @@ private fun KuColors.toMaterialColorScheme() = if (isDark) {
 fun KuLiveTheme(
     themeMode: KuThemeMode = KuThemeMode.SYSTEM,
     amoledBlack: Boolean = false,
-    style: KuStyle = KuStyle.DEFAULT,
+    style: KuStyle = KuStyle.DEFAULT_APP_STYLE,
     isStreamLive: Boolean = false,
     content: @Composable () -> Unit
 ) {
@@ -117,14 +122,18 @@ fun KuLiveTheme(
         KuThemeMode.DARK -> true
     }
 
-    val targetColors = if (style == KuStyle.FRESH) {
-        when {
+    val targetColors = when (style) {
+        KuStyle.FRESH -> when {
             !useDark -> FreshLightKuColors
             amoledBlack -> FreshAmoledKuColors
             else -> FreshDarkKuColors
         }
-    } else {
-        when {
+        KuStyle.TRENDY -> when {
+            !useDark -> TrendyLightKuColors
+            amoledBlack -> TrendyAmoledKuColors
+            else -> TrendyDarkKuColors
+        }
+        else -> when {
             !useDark -> LightKuColors
             amoledBlack -> AmoledKuColors
             else -> DarkKuColors

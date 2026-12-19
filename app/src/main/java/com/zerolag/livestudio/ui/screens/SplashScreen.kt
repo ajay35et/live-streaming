@@ -43,6 +43,66 @@ fun SplashScreen(
         onSplashFinished()
     }
 
+    if (KuTheme.isTrendy) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.background)
+                .drawBehind {
+                    drawCircle(
+                        color = colors.trendyGreen,
+                        radius = 150.dp.toPx(),
+                        center = Offset(size.width * 0.88f, size.height * 0.14f)
+                    )
+                    drawCircle(
+                        color = colors.trendyLilac,
+                        radius = 100.dp.toPx(),
+                        center = Offset(size.width * 0.12f, size.height * 0.86f)
+                    )
+                }
+                .windowInsetsPadding(kuSafeScreenInsets())
+                .testTag("splash_screen"),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.testTag("splash_skeleton")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(92.dp)
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(colors.trendyPillBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = "KU LIVE Logo",
+                        tint = colors.trendyPillContent,
+                        modifier = Modifier.size(52.dp)
+                    )
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "KU LIVE",
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 28.sp,
+                        letterSpacing = 0.6.sp
+                    )
+                    Text(
+                        text = "Broadcast Studio",
+                        color = colors.textMuted,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+        return
+    }
+
     if (KuTheme.isFresh) {
         Box(
             modifier = Modifier

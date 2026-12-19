@@ -324,16 +324,24 @@ fun DualMicCard(
     }
 
     val isFresh = KuTheme.isFresh
-    val cardCorner = if (isFresh) 20.dp else 16.dp
+    val isTrendy = KuTheme.isTrendy
+    val cardCorner = when {
+        isTrendy -> 24.dp
+        isFresh -> 20.dp
+        else -> 16.dp
+    }
     Card(
         modifier = modifier
             .fillMaxWidth()
             .then(
-                if (isFresh) Modifier.freshCard(cornerRadius = cardCorner)
-                else Modifier.kuColorfulBorder(KuAccent.EMERALD_TEAL, cornerRadius = cardCorner)
+                when {
+                    isTrendy -> Modifier.trendyCard(cornerRadius = cardCorner)
+                    isFresh -> Modifier.freshCard(cornerRadius = cardCorner)
+                    else -> Modifier.kuColorfulBorder(KuAccent.EMERALD_TEAL, cornerRadius = cardCorner)
+                }
             )
             .testTag("dual_mic_card"),
-        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        colors = CardDefaults.cardColors(containerColor = if (isTrendy) Color.Transparent else colors.surface),
         shape = RoundedCornerShape(cardCorner)
     ) {
         Column(

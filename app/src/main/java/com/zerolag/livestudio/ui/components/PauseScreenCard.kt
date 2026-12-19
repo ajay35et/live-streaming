@@ -182,16 +182,24 @@ fun PauseScreenCard(
     }
 
     val isFresh = KuTheme.isFresh
-    val cardCorner = if (isFresh) 20.dp else 16.dp
+    val isTrendy = KuTheme.isTrendy
+    val cardCorner = when {
+        isTrendy -> 24.dp
+        isFresh -> 20.dp
+        else -> 16.dp
+    }
     Card(
         modifier = modifier
             .fillMaxWidth()
             .then(
-                if (isFresh) Modifier.freshCard(cornerRadius = cardCorner)
-                else Modifier.kuColorfulBorder(KuAccent.PINK_ROSE, cornerRadius = cardCorner)
+                when {
+                    isTrendy -> Modifier.trendyCard(cornerRadius = cardCorner)
+                    isFresh -> Modifier.freshCard(cornerRadius = cardCorner)
+                    else -> Modifier.kuColorfulBorder(KuAccent.PINK_ROSE, cornerRadius = cardCorner)
+                }
             )
             .testTag("pause_screen_card"),
-        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        colors = CardDefaults.cardColors(containerColor = if (isTrendy) Color.Transparent else colors.surface),
         shape = RoundedCornerShape(cardCorner)
     ) {
         Column(
@@ -309,13 +317,18 @@ fun PauseScreenCard(
                         }
                     },
                     label = { Text("Crop", fontSize = 12.sp) },
+                    shape = if (isTrendy) RoundedCornerShape(999.dp) else FilterChipDefaults.shape,
                     colors = FilterChipDefaults.filterChipColors(
-                        containerColor = if (isFresh) colors.surfaceElevated else Color.Unspecified,
-                        labelColor = if (isFresh) colors.textMuted else Color.Unspecified,
-                        selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
-                        selectedLabelColor = Color.White
+                        containerColor = if (isFresh || isTrendy) colors.surfaceElevated else Color.Unspecified,
+                        labelColor = if (isFresh || isTrendy) colors.textMuted else Color.Unspecified,
+                        selectedContainerColor = when {
+                            isTrendy -> colors.trendyPillBg
+                            isFresh -> colors.freshPurple
+                            else -> colors.primary
+                        },
+                        selectedLabelColor = if (isTrendy) colors.trendyPillContent else Color.White
                     ),
-                    border = if (isFresh) null else FilterChipDefaults.filterChipBorder(
+                    border = if (isFresh || isTrendy) null else FilterChipDefaults.filterChipBorder(
                         enabled = true,
                         selected = scaleMode == ScreenScaleMode.CROP
                     ),
@@ -330,13 +343,18 @@ fun PauseScreenCard(
                         }
                     },
                     label = { Text("Fit", fontSize = 12.sp) },
+                    shape = if (isTrendy) RoundedCornerShape(999.dp) else FilterChipDefaults.shape,
                     colors = FilterChipDefaults.filterChipColors(
-                        containerColor = if (isFresh) colors.surfaceElevated else Color.Unspecified,
-                        labelColor = if (isFresh) colors.textMuted else Color.Unspecified,
-                        selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
-                        selectedLabelColor = Color.White
+                        containerColor = if (isFresh || isTrendy) colors.surfaceElevated else Color.Unspecified,
+                        labelColor = if (isFresh || isTrendy) colors.textMuted else Color.Unspecified,
+                        selectedContainerColor = when {
+                            isTrendy -> colors.trendyPillBg
+                            isFresh -> colors.freshPurple
+                            else -> colors.primary
+                        },
+                        selectedLabelColor = if (isTrendy) colors.trendyPillContent else Color.White
                     ),
-                    border = if (isFresh) null else FilterChipDefaults.filterChipBorder(
+                    border = if (isFresh || isTrendy) null else FilterChipDefaults.filterChipBorder(
                         enabled = true,
                         selected = scaleMode == ScreenScaleMode.FIT
                     ),
@@ -356,14 +374,14 @@ fun PauseScreenCard(
                         )
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.primary,
-                        contentColor = Color.White
+                        containerColor = if (isTrendy) colors.trendyPillBg else colors.primary,
+                        contentColor = if (isTrendy) colors.trendyPillContent else Color.White
                     ),
                     modifier = Modifier
                         .weight(1.4f)
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("pause_screen_pick_button"),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(if (isTrendy) 999.dp else 12.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Image,
@@ -393,7 +411,7 @@ fun PauseScreenCard(
                         .weight(1f)
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("pause_screen_default_button"),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(if (isTrendy) 999.dp else 12.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.RestartAlt,

@@ -86,11 +86,13 @@ import com.zerolag.livestudio.ui.components.KuSwitch
 import com.zerolag.livestudio.ui.components.PauseScreenCard
 import com.zerolag.livestudio.ui.components.RemoteLiveViewCard
 import com.zerolag.livestudio.ui.components.SupportReportCard
+import com.zerolag.livestudio.ui.components.TrendyScreenHeader
 import com.zerolag.livestudio.ui.components.freshCard
 import com.zerolag.livestudio.ui.components.kuAccentCard
 import com.zerolag.livestudio.ui.components.kuColorfulBorder
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
 import com.zerolag.livestudio.ui.components.kuTopBarInsets
+import com.zerolag.livestudio.ui.components.trendyCard
 import com.zerolag.livestudio.ui.theme.KuStyleRotation
 import com.zerolag.livestudio.ui.theme.StyleRotationWorker
 import com.zerolag.livestudio.update.AppUpdateManager
@@ -145,10 +147,10 @@ fun GeneralSettingsScreen(
 
     Scaffold(
         topBar = {
-            if (KuTheme.isFresh) {
-                FreshScreenHeader(title = "Settings")
-            } else {
-                TopAppBar(
+            when {
+                KuTheme.isTrendy -> TrendyScreenHeader(title = "Settings")
+                KuTheme.isFresh -> FreshScreenHeader(title = "Settings")
+                else -> TopAppBar(
                     title = { Text("Settings", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
                     windowInsets = kuTopBarInsets()
@@ -362,13 +364,21 @@ private fun RtmpSummaryCard(
     val hasKey = savedStreamKey.isNotBlank()
 
     val isFresh = KuTheme.isFresh
-    val cardCorner = if (isFresh) 20.dp else 16.dp
+    val isTrendy = KuTheme.isTrendy
+    val cardCorner = when {
+        isTrendy -> 24.dp
+        isFresh -> 20.dp
+        else -> 16.dp
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .then(
-                if (isFresh) Modifier.freshCard(cornerRadius = cardCorner)
-                else Modifier.kuColorfulBorder(KuAccent.CYAN_BLUE, cornerRadius = cardCorner)
+                when {
+                    isTrendy -> Modifier.trendyCard(cornerRadius = cardCorner)
+                    isFresh -> Modifier.freshCard(cornerRadius = cardCorner)
+                    else -> Modifier.kuColorfulBorder(KuAccent.CYAN_BLUE, cornerRadius = cardCorner)
+                }
             )
             .clickable(onClick = onOpenRtmp)
             .testTag("settings_rtmp_card"),
@@ -465,6 +475,7 @@ private fun RtmpSummaryCard(
 private fun AppearanceSettingsCard() {
     val colors = KuTheme.colors
     val isFresh = KuTheme.isFresh
+    val isTrendy = KuTheme.isTrendy
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val studioPrefs = remember(context) { StudioPreferences(context) }
@@ -497,13 +508,20 @@ private fun AppearanceSettingsCard() {
         }
     }
 
-    val cardCorner = if (isFresh) 20.dp else 16.dp
+    val cardCorner = when {
+        isTrendy -> 24.dp
+        isFresh -> 20.dp
+        else -> 16.dp
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .then(
-                if (isFresh) Modifier.freshCard(cornerRadius = cardCorner)
-                else Modifier.kuColorfulBorder(KuAccent.PURPLE_MAGENTA, cornerRadius = cardCorner)
+                when {
+                    isTrendy -> Modifier.trendyCard(cornerRadius = cardCorner)
+                    isFresh -> Modifier.freshCard(cornerRadius = cardCorner)
+                    else -> Modifier.kuColorfulBorder(KuAccent.PURPLE_MAGENTA, cornerRadius = cardCorner)
+                }
             )
             .testTag("appearance_settings_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
@@ -541,14 +559,17 @@ private fun AppearanceSettingsCard() {
                         val optionAccent = when (option) {
                             KuStyle.COLOURFUL -> KuAccent.PINK_ROSE
                             KuStyle.FRESH -> KuAccent.PURPLE_MAGENTA
+                            KuStyle.TRENDY -> KuAccent.EMERALD_TEAL
                             KuStyle.DEFAULT -> KuAccent.CYAN_BLUE
                         }
                         val tileBg = when {
+                            isTrendy && selected -> colors.trendyGreen
                             isFresh && selected -> colors.freshPurple.copy(alpha = if (colors.isDark) 0.30f else 0.12f)
                             selected -> colors.accentSoft.copy(alpha = if (colors.isDark) 0.65f else 0.9f)
                             else -> colors.surfaceElevated
                         }
                         val tileBorderColor = when {
+                            isTrendy && selected -> colors.trendyAccentGreen
                             isFresh && selected -> colors.freshPurple
                             selected -> colors.primary
                             else -> colors.border
@@ -631,12 +652,16 @@ private fun AppearanceSettingsCard() {
                                 )
                             },
                             colors = FilterChipDefaults.filterChipColors(
-                                containerColor = if (isFresh) colors.surfaceElevated else Color.Unspecified,
-                                labelColor = if (isFresh) colors.textMuted else Color.Unspecified,
-                                selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
-                                selectedLabelColor = Color.White
+                                containerColor = if (isFresh || isTrendy) colors.surfaceElevated else Color.Unspecified,
+                                labelColor = if (isFresh || isTrendy) colors.textMuted else Color.Unspecified,
+                                selectedContainerColor = when {
+                                    isTrendy -> colors.trendyPillBg
+                                    isFresh -> colors.freshPurple
+                                    else -> colors.primary
+                                },
+                                selectedLabelColor = if (isTrendy) colors.trendyPillContent else Color.White
                             ),
-                            border = if (isFresh) null else FilterChipDefaults.filterChipBorder(
+                            border = if (isFresh || isTrendy) null else FilterChipDefaults.filterChipBorder(
                                 enabled = true,
                                 selected = selected
                             ),
@@ -774,13 +799,21 @@ private fun StudioModeSettingsCard(
         )
 
     val isFresh = KuTheme.isFresh
-    val cardCorner = if (isFresh) 20.dp else 16.dp
+    val isTrendy = KuTheme.isTrendy
+    val cardCorner = when {
+        isTrendy -> 24.dp
+        isFresh -> 20.dp
+        else -> 16.dp
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .then(
-                if (isFresh) Modifier.freshCard(cornerRadius = cardCorner)
-                else Modifier.kuColorfulBorder(KuAccent.PURPLE_MAGENTA, cornerRadius = cardCorner)
+                when {
+                    isTrendy -> Modifier.trendyCard(cornerRadius = cardCorner)
+                    isFresh -> Modifier.freshCard(cornerRadius = cardCorner)
+                    else -> Modifier.kuColorfulBorder(KuAccent.PURPLE_MAGENTA, cornerRadius = cardCorner)
+                }
             )
             .testTag("settings_studio_mode_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
@@ -909,13 +942,21 @@ private fun ScaleModeSettingsCard(
         if (currentScaleMode in scaleOptions) currentScaleMode else ScreenScaleMode.defaultForMode(resolvedCanvasMode)
     }
     val isFresh = KuTheme.isFresh
-    val cardCorner = if (isFresh) 20.dp else 16.dp
+    val isTrendy = KuTheme.isTrendy
+    val cardCorner = when {
+        isTrendy -> 24.dp
+        isFresh -> 20.dp
+        else -> 16.dp
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .then(
-                if (isFresh) Modifier.freshCard(cornerRadius = cardCorner)
-                else Modifier.kuColorfulBorder(KuAccent.CYAN_BLUE, cornerRadius = cardCorner)
+                when {
+                    isTrendy -> Modifier.trendyCard(cornerRadius = cardCorner)
+                    isFresh -> Modifier.freshCard(cornerRadius = cardCorner)
+                    else -> Modifier.kuColorfulBorder(KuAccent.CYAN_BLUE, cornerRadius = cardCorner)
+                }
             )
             .testTag("settings_scale_mode_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
@@ -1175,13 +1216,21 @@ private fun VideoBitrateModeCard() {
     )
 
     val isFresh = KuTheme.isFresh
-    val cardCorner = if (isFresh) 20.dp else 16.dp
+    val isTrendy = KuTheme.isTrendy
+    val cardCorner = when {
+        isTrendy -> 24.dp
+        isFresh -> 20.dp
+        else -> 16.dp
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .then(
-                if (isFresh) Modifier.freshCard(cornerRadius = cardCorner)
-                else Modifier.kuColorfulBorder(KuAccent.PURPLE_MAGENTA, cornerRadius = cardCorner)
+                when {
+                    isTrendy -> Modifier.trendyCard(cornerRadius = cardCorner)
+                    isFresh -> Modifier.freshCard(cornerRadius = cardCorner)
+                    else -> Modifier.kuColorfulBorder(KuAccent.PURPLE_MAGENTA, cornerRadius = cardCorner)
+                }
             )
             .testTag("video_bitrate_mode_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
@@ -1244,12 +1293,16 @@ private fun VideoBitrateModeCard() {
                                 )
                             },
                             colors = FilterChipDefaults.filterChipColors(
-                                containerColor = if (isFresh) colors.surfaceElevated else Color.Unspecified,
-                                labelColor = if (isFresh) colors.textMuted else Color.Unspecified,
-                                selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
-                                selectedLabelColor = Color.White
+                                containerColor = if (isFresh || isTrendy) colors.surfaceElevated else Color.Unspecified,
+                                labelColor = if (isFresh || isTrendy) colors.textMuted else Color.Unspecified,
+                                selectedContainerColor = when {
+                                    isTrendy -> colors.trendyPillBg
+                                    isFresh -> colors.freshPurple
+                                    else -> colors.primary
+                                },
+                                selectedLabelColor = if (isTrendy) colors.trendyPillContent else Color.White
                             ),
-                            border = if (isFresh) null else FilterChipDefaults.filterChipBorder(
+                            border = if (isFresh || isTrendy) null else FilterChipDefaults.filterChipBorder(
                                 enabled = true,
                                 selected = selected
                             ),
@@ -1302,15 +1355,23 @@ private fun DeveloperSettingsToggleCard(
 ) {
     val colors = KuTheme.colors
     val isFresh = KuTheme.isFresh
-    val cardCorner = if (isFresh) 20.dp else 16.dp
+    val isTrendy = KuTheme.isTrendy
+    val cardCorner = when {
+        isTrendy -> 24.dp
+        isFresh -> 20.dp
+        else -> 16.dp
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .then(
-                if (isFresh) Modifier.freshCard(cornerRadius = cardCorner)
-                else Modifier
-                    .clip(RoundedCornerShape(cardCorner))
-                    .kuColorfulBorder(KuAccent.AMBER_GOLD, cornerRadius = cardCorner)
+                when {
+                    isTrendy -> Modifier.trendyCard(cornerRadius = cardCorner)
+                    isFresh -> Modifier.freshCard(cornerRadius = cardCorner)
+                    else -> Modifier
+                        .clip(RoundedCornerShape(cardCorner))
+                        .kuColorfulBorder(KuAccent.AMBER_GOLD, cornerRadius = cardCorner)
+                }
             )
             .clickable(onClick = onToggle)
             .testTag("developer_settings_card"),
@@ -1397,13 +1458,21 @@ private fun BatteryOptimizationCard() {
     }
 
     val isFresh = KuTheme.isFresh
-    val cardCorner = if (isFresh) 20.dp else 16.dp
+    val isTrendy = KuTheme.isTrendy
+    val cardCorner = when {
+        isTrendy -> 24.dp
+        isFresh -> 20.dp
+        else -> 16.dp
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .then(
-                if (isFresh) Modifier.freshCard(cornerRadius = cardCorner)
-                else Modifier.kuColorfulBorder(KuAccent.EMERALD_TEAL, cornerRadius = cardCorner)
+                when {
+                    isTrendy -> Modifier.trendyCard(cornerRadius = cardCorner)
+                    isFresh -> Modifier.freshCard(cornerRadius = cardCorner)
+                    else -> Modifier.kuColorfulBorder(KuAccent.EMERALD_TEAL, cornerRadius = cardCorner)
+                }
             )
             .testTag("battery_optimization_card"),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
@@ -1466,8 +1535,8 @@ private fun BatteryOptimizationCard() {
                 },
                 enabled = !isIgnoringBatteryOpt,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.primary,
-                    contentColor = Color.White
+                    containerColor = if (isTrendy) colors.trendyPillBg else colors.primary,
+                    contentColor = if (isTrendy) colors.trendyPillContent else Color.White
                 ),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
@@ -1516,16 +1585,24 @@ private fun BatteryOptimizationGuideCard() {
     if (!visible) return
 
     val isFresh = KuTheme.isFresh
-    val cardCorner = if (isFresh) 20.dp else 16.dp
+    val isTrendy = KuTheme.isTrendy
+    val cardCorner = when {
+        isTrendy -> 24.dp
+        isFresh -> 20.dp
+        else -> 16.dp
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .then(
-                if (isFresh) Modifier.freshCard(cornerRadius = cardCorner)
-                else Modifier.border(1.dp, colors.primary.copy(alpha = 0.4f), RoundedCornerShape(cardCorner))
+                when {
+                    isTrendy -> Modifier.trendyCard(cornerRadius = cardCorner, containerColor = colors.trendyGreen)
+                    isFresh -> Modifier.freshCard(cornerRadius = cardCorner)
+                    else -> Modifier.border(1.dp, colors.primary.copy(alpha = 0.4f), RoundedCornerShape(cardCorner))
+                }
             )
             .testTag("battery_opt_guide_card"),
-        colors = CardDefaults.cardColors(containerColor = colors.accentSoft),
+        colors = CardDefaults.cardColors(containerColor = if (isTrendy) Color.Transparent else colors.accentSoft),
         shape = RoundedCornerShape(cardCorner)
     ) {
         Column(
@@ -1573,8 +1650,8 @@ private fun BatteryOptimizationGuideCard() {
                         .heightIn(min = 48.dp)
                         .testTag("battery_opt_guide_allow_button"),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.primary,
-                        contentColor = Color.White
+                        containerColor = if (isTrendy) colors.trendyPillBg else colors.primary,
+                        contentColor = if (isTrendy) colors.trendyPillContent else Color.White
                     )
                 ) {
                     Text("Open Battery Settings", fontSize = 12.sp, fontWeight = FontWeight.Bold)

@@ -29,11 +29,13 @@ import com.zerolag.livestudio.data.models.CameraShape
 import com.zerolag.livestudio.ui.components.FreshScreenHeader
 import com.zerolag.livestudio.ui.components.KuSectionLabel
 import com.zerolag.livestudio.ui.components.KuSwitch
+import com.zerolag.livestudio.ui.components.TrendyScreenHeader
 import com.zerolag.livestudio.ui.components.freshPrimaryButton
 import com.zerolag.livestudio.ui.components.kuAccentCard
 import com.zerolag.livestudio.ui.components.kuPrimaryCtaBrush
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
 import com.zerolag.livestudio.ui.components.kuTopBarInsets
+import com.zerolag.livestudio.ui.components.trendyPillButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,13 +48,14 @@ fun CameraSettingsScreen(
     var isFrontCamera by remember { mutableStateOf(true) }
     var isMirrored by remember { mutableStateOf(true) }
     val isFresh = KuTheme.isFresh
+    val isTrendy = KuTheme.isTrendy
 
     Scaffold(
         topBar = {
-            if (isFresh) {
-                FreshScreenHeader(title = "Facecam & Camera", onBack = onBack)
-            } else {
-                TopAppBar(
+            when {
+                isTrendy -> TrendyScreenHeader(title = "Facecam & Camera", onBack = onBack)
+                isFresh -> FreshScreenHeader(title = "Facecam & Camera", onBack = onBack)
+                else -> TopAppBar(
                     title = { Text("Facecam & Camera", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
                     navigationIcon = {
                         IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
@@ -86,10 +89,14 @@ fun CameraSettingsScreen(
                 Card(
                     modifier = Modifier
                         .weight(1f)
-                        .kuAccentCard(KuAccent.PURPLE_MAGENTA, cornerRadius = 16.dp, selected = selectedShape == CameraShape.CIRCULAR)
+                        .kuAccentCard(
+                            KuAccent.PURPLE_MAGENTA,
+                            cornerRadius = if (isTrendy) 24.dp else 16.dp,
+                            selected = selectedShape == CameraShape.CIRCULAR
+                        )
                         .clickable { selectedShape = CameraShape.CIRCULAR },
                     colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(if (isTrendy) 24.dp else 16.dp)
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -101,6 +108,7 @@ fun CameraSettingsScreen(
                                 .clip(CircleShape)
                                 .then(
                                     when {
+                                        isTrendy -> Modifier.background(colors.trendyAccentPurple)
                                         isFresh -> Modifier.background(colors.freshPurple)
                                         isColorful -> Modifier.background(kuPrimaryCtaBrush())
                                         else -> Modifier.background(colors.primary)
@@ -115,10 +123,14 @@ fun CameraSettingsScreen(
                 Card(
                     modifier = Modifier
                         .weight(1f)
-                        .kuAccentCard(KuAccent.CYAN_BLUE, cornerRadius = 16.dp, selected = selectedShape == CameraShape.RECTANGULAR)
+                        .kuAccentCard(
+                            KuAccent.CYAN_BLUE,
+                            cornerRadius = if (isTrendy) 24.dp else 16.dp,
+                            selected = selectedShape == CameraShape.RECTANGULAR
+                        )
                         .clickable { selectedShape = CameraShape.RECTANGULAR },
                     colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(if (isTrendy) 24.dp else 16.dp)
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -130,6 +142,7 @@ fun CameraSettingsScreen(
                                 .clip(RoundedCornerShape(8.dp))
                                 .then(
                                     when {
+                                        isTrendy -> Modifier.background(colors.trendyAccentBlue)
                                         isFresh -> Modifier.background(colors.freshBlue)
                                         isColorful -> Modifier.background(Brush.linearGradient(listOf(KuAccent.CYAN_BLUE.start, KuAccent.CYAN_BLUE.end)))
                                         else -> Modifier.background(colors.secondary)
@@ -150,13 +163,18 @@ fun CameraSettingsScreen(
                     onClick = { isFrontCamera = true },
                     label = { Text("Front Camera") },
                     leadingIcon = { Icon(Icons.Rounded.CameraFront, contentDescription = null) },
-                    border = if (isFresh) null else FilterChipDefaults.filterChipBorder(enabled = true, selected = isFrontCamera),
+                    shape = if (isTrendy) RoundedCornerShape(999.dp) else FilterChipDefaults.shape,
+                    border = if (isFresh || isTrendy) null else FilterChipDefaults.filterChipBorder(enabled = true, selected = isFrontCamera),
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
-                        selectedLabelColor = Color.White,
-                        selectedLeadingIconColor = Color.White,
-                        containerColor = if (isFresh) colors.surfaceElevated else Color.Unspecified,
-                        labelColor = if (isFresh) colors.textPrimary else Color.Unspecified
+                        selectedContainerColor = when {
+                            isTrendy -> colors.trendyPillBg
+                            isFresh -> colors.freshPurple
+                            else -> colors.primary
+                        },
+                        selectedLabelColor = if (isTrendy) colors.trendyPillContent else Color.White,
+                        selectedLeadingIconColor = if (isTrendy) colors.trendyPillContent else Color.White,
+                        containerColor = if (isFresh || isTrendy) colors.surfaceElevated else Color.Unspecified,
+                        labelColor = if (isFresh || isTrendy) colors.textPrimary else Color.Unspecified
                     )
                 )
                 FilterChip(
@@ -164,13 +182,18 @@ fun CameraSettingsScreen(
                     onClick = { isFrontCamera = false },
                     label = { Text("Rear Camera") },
                     leadingIcon = { Icon(Icons.Rounded.CameraRear, contentDescription = null) },
-                    border = if (isFresh) null else FilterChipDefaults.filterChipBorder(enabled = true, selected = !isFrontCamera),
+                    shape = if (isTrendy) RoundedCornerShape(999.dp) else FilterChipDefaults.shape,
+                    border = if (isFresh || isTrendy) null else FilterChipDefaults.filterChipBorder(enabled = true, selected = !isFrontCamera),
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
-                        selectedLabelColor = Color.White,
-                        selectedLeadingIconColor = Color.White,
-                        containerColor = if (isFresh) colors.surfaceElevated else Color.Unspecified,
-                        labelColor = if (isFresh) colors.textPrimary else Color.Unspecified
+                        selectedContainerColor = when {
+                            isTrendy -> colors.trendyPillBg
+                            isFresh -> colors.freshPurple
+                            else -> colors.primary
+                        },
+                        selectedLabelColor = if (isTrendy) colors.trendyPillContent else Color.White,
+                        selectedLeadingIconColor = if (isTrendy) colors.trendyPillContent else Color.White,
+                        containerColor = if (isFresh || isTrendy) colors.surfaceElevated else Color.Unspecified,
+                        labelColor = if (isFresh || isTrendy) colors.textPrimary else Color.Unspecified
                     )
                 )
             }
@@ -196,9 +219,10 @@ fun CameraSettingsScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(if (isTrendy) 58.dp else 52.dp)
                     .then(
                         when {
+                            isTrendy -> Modifier.trendyPillButton(colors.trendyPillBg)
                             isFresh -> Modifier.freshPrimaryButton(colors.freshPurple, cornerRadius = 16.dp)
                             isColorful -> Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
                             else -> Modifier
@@ -206,10 +230,10 @@ fun CameraSettingsScreen(
                     )
                     .testTag("save_camera_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isFresh || isColorful) Color.Transparent else colors.primary,
-                    contentColor = Color.White
+                    containerColor = if (isTrendy || isFresh || isColorful) Color.Transparent else colors.primary,
+                    contentColor = if (isTrendy) colors.trendyPillContent else Color.White
                 ),
-                shape = RoundedCornerShape(if (isFresh) 16.dp else 14.dp)
+                shape = RoundedCornerShape(if (isTrendy) 999.dp else if (isFresh) 16.dp else 14.dp)
             ) {
                 Text("Add Camera to Studio", fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }
@@ -229,13 +253,14 @@ fun TextOverlayEditorScreen(
     var selectedBgColor by remember { mutableStateOf("#6525F5") }
 
     val isFresh = KuTheme.isFresh
+    val isTrendy = KuTheme.isTrendy
 
     Scaffold(
         topBar = {
-            if (isFresh) {
-                FreshScreenHeader(title = "Text Overlay", onBack = onBack)
-            } else {
-                TopAppBar(
+            when {
+                isTrendy -> TrendyScreenHeader(title = "Text Overlay", onBack = onBack)
+                isFresh -> FreshScreenHeader(title = "Text Overlay", onBack = onBack)
+                else -> TopAppBar(
                     title = { Text("Text Overlay", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
                     navigationIcon = {
                         IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
@@ -301,9 +326,10 @@ fun TextOverlayEditorScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(if (isTrendy) 58.dp else 52.dp)
                     .then(
                         when {
+                            isTrendy -> Modifier.trendyPillButton(colors.trendyPillBg)
                             isFresh -> Modifier.freshPrimaryButton(colors.freshPurple, cornerRadius = 16.dp)
                             isColorfulText -> Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
                             else -> Modifier
@@ -311,10 +337,10 @@ fun TextOverlayEditorScreen(
                     )
                     .testTag("save_text_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isFresh || isColorfulText) Color.Transparent else colors.primary,
-                    contentColor = Color.White
+                    containerColor = if (isTrendy || isFresh || isColorfulText) Color.Transparent else colors.primary,
+                    contentColor = if (isTrendy) colors.trendyPillContent else Color.White
                 ),
-                shape = RoundedCornerShape(if (isFresh) 16.dp else 14.dp)
+                shape = RoundedCornerShape(if (isTrendy) 999.dp else if (isFresh) 16.dp else 14.dp)
             ) {
                 Text("Add Text Overlay", fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }
@@ -332,13 +358,14 @@ fun BrowserSourceEditorScreen(
     var webUrl by remember { mutableStateOf("") }
     var urlError by remember { mutableStateOf<String?>(null) }
     val isFresh = KuTheme.isFresh
+    val isTrendy = KuTheme.isTrendy
 
     Scaffold(
         topBar = {
-            if (isFresh) {
-                FreshScreenHeader(title = "Browser Overlay", onBack = onBack)
-            } else {
-                TopAppBar(
+            when {
+                isTrendy -> TrendyScreenHeader(title = "Browser Overlay", onBack = onBack)
+                isFresh -> FreshScreenHeader(title = "Browser Overlay", onBack = onBack)
+                else -> TopAppBar(
                     title = { Text("Browser Overlay", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
                     navigationIcon = {
                         IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
@@ -404,9 +431,10 @@ fun BrowserSourceEditorScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(if (isTrendy) 58.dp else 52.dp)
                     .then(
                         when {
+                            isTrendy -> Modifier.trendyPillButton(colors.trendyPillBg)
                             isFresh -> Modifier.freshPrimaryButton(colors.freshPurple, cornerRadius = 16.dp)
                             isColorfulBrowser -> Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
                             else -> Modifier
@@ -414,10 +442,10 @@ fun BrowserSourceEditorScreen(
                     )
                     .testTag("save_browser_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isFresh || isColorfulBrowser) Color.Transparent else colors.primary,
-                    contentColor = Color.White
+                    containerColor = if (isTrendy || isFresh || isColorfulBrowser) Color.Transparent else colors.primary,
+                    contentColor = if (isTrendy) colors.trendyPillContent else Color.White
                 ),
-                shape = RoundedCornerShape(if (isFresh) 16.dp else 14.dp)
+                shape = RoundedCornerShape(if (isTrendy) 999.dp else if (isFresh) 16.dp else 14.dp)
             ) {
                 Text("Add Browser Overlay", fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }

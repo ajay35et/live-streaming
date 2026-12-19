@@ -40,6 +40,7 @@ import com.zerolag.livestudio.ui.components.KuGradientIconTile
 import com.zerolag.livestudio.ui.components.KuSectionLabel
 import com.zerolag.livestudio.ui.components.KuStyledSlider
 import com.zerolag.livestudio.ui.components.KuSwitch
+import com.zerolag.livestudio.ui.components.TrendyScreenHeader
 import com.zerolag.livestudio.ui.components.freshPrimaryButton
 import com.zerolag.livestudio.ui.components.kuAccentCard
 import com.zerolag.livestudio.ui.components.kuPrimaryCtaBrush
@@ -73,13 +74,14 @@ fun AudioMixerScreen(
 
     val isInternalAudioSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
     val isFresh = KuTheme.isFresh
+    val isTrendy = KuTheme.isTrendy
 
     Scaffold(
         topBar = {
-            if (isFresh) {
-                FreshScreenHeader(title = "Audio Mixer", onBack = onBack)
-            } else {
-                TopAppBar(
+            when {
+                isTrendy -> TrendyScreenHeader(title = "Audio Mixer", onBack = onBack)
+                isFresh -> FreshScreenHeader(title = "Audio Mixer", onBack = onBack)
+                else -> TopAppBar(
                     title = { Text("Audio Mixer", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
                     navigationIcon = {
                         IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
@@ -146,7 +148,7 @@ fun AudioMixerScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (isColorful || isFresh) {
+                        if (isColorful || isFresh || isTrendy) {
                             KuGradientIconTile(
                                 icon = Icons.Rounded.GraphicEq,
                                 contentDescription = "Audio Mix Mode",
@@ -191,12 +193,16 @@ fun AudioMixerScreen(
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                         )
                                     },
-                                    border = if (isFresh) null else FilterChipDefaults.filterChipBorder(enabled = true, selected = selected),
+                                    border = if (isFresh || isTrendy) null else FilterChipDefaults.filterChipBorder(enabled = true, selected = selected),
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
-                                        selectedLabelColor = Color.White,
-                                        containerColor = if (isFresh) colors.surfaceElevated else Color.Unspecified,
-                                        labelColor = if (isFresh) colors.textPrimary else Color.Unspecified
+                                        selectedContainerColor = when {
+                                            isTrendy -> colors.trendyPillBg
+                                            isFresh -> colors.freshPurple
+                                            else -> colors.primary
+                                        },
+                                        selectedLabelColor = if (isTrendy) colors.trendyPillContent else Color.White,
+                                        containerColor = if (isFresh || isTrendy) colors.surfaceElevated else Color.Unspecified,
+                                        labelColor = if (isFresh || isTrendy) colors.textPrimary else Color.Unspecified
                                     ),
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
@@ -227,6 +233,7 @@ fun AudioMixerScreen(
                                 contentDescription = "Mic",
                                 tint = when {
                                     isMicMuted -> colors.warningOrange
+                                    isTrendy -> colors.trendyAccentPink
                                     isFresh -> colors.freshPink
                                     isColorful -> KuAccent.PINK_ROSE.start
                                     else -> colors.primary
@@ -237,7 +244,11 @@ fun AudioMixerScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = if (isMicMuted) "0%" else "${(micVolume.coerceIn(0f, 2f) * 100f).roundToInt()}%",
-                                color = if (isFresh) colors.freshPink else colors.primary,
+                                color = when {
+                                    isTrendy -> colors.trendyAccentPink
+                                    isFresh -> colors.freshPink
+                                    else -> colors.primary
+                                },
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
                                 modifier = Modifier.testTag("audio_mixer_mic_percent")
@@ -262,7 +273,7 @@ fun AudioMixerScreen(
                         value = if (isMicMuted) 0f else micVolume.coerceIn(0f, 2f),
                         onValueChange = { viewModel.setMicVolume(it) },
                         valueRange = 0f..2f,
-                        accentColor = colors.freshPink,
+                        accentColor = if (isTrendy) colors.trendyAccentPink else colors.freshPink,
                         defaultThumbColor = if (isColorful) KuAccent.PINK_ROSE.start else colors.primary,
                         defaultActiveTrackColor = if (isColorful) KuAccent.PINK_ROSE.start else colors.primary,
                         modifier = Modifier.testTag("audio_mixer_mic_slider")
@@ -292,6 +303,7 @@ fun AudioMixerScreen(
                                 contentDescription = "Internal",
                                 tint = when {
                                     isInternalMuted -> colors.warningOrange
+                                    isTrendy -> colors.trendyAccentBlue
                                     isFresh -> colors.freshBlue
                                     isColorful -> KuAccent.CYAN_BLUE.start
                                     else -> colors.secondary
@@ -304,7 +316,11 @@ fun AudioMixerScreen(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = if (isInternalMuted || !isInternalAudioSupported) "0%" else "${(internalVolume.coerceIn(0f, 1f) * 100f).roundToInt()}%",
-                                        color = if (isFresh) colors.freshBlue else colors.secondary,
+                                        color = when {
+                                            isTrendy -> colors.trendyAccentBlue
+                                            isFresh -> colors.freshBlue
+                                            else -> colors.secondary
+                                        },
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 13.sp,
                                         modifier = Modifier.testTag("audio_mixer_internal_percent")
@@ -336,7 +352,7 @@ fun AudioMixerScreen(
                         value = if (isInternalMuted) 0f else internalVolume.coerceIn(0f, 1f),
                         onValueChange = { viewModel.setInternalVolume(it) },
                         valueRange = 0f..1f,
-                        accentColor = colors.freshBlue,
+                        accentColor = if (isTrendy) colors.trendyAccentBlue else colors.freshBlue,
                         defaultThumbColor = if (isColorful) KuAccent.CYAN_BLUE.start else colors.secondary,
                         defaultActiveTrackColor = if (isColorful) KuAccent.CYAN_BLUE.start else colors.secondary,
                         modifier = Modifier.testTag("audio_mixer_internal_slider")
@@ -424,12 +440,16 @@ fun AudioMixerScreen(
                                         selected = selected,
                                         onClick = { viewModel.setMicGateStrength(strength) },
                                         label = { Text(strength.label, fontSize = 12.sp, maxLines = 1) },
-                                        border = if (isFresh) null else FilterChipDefaults.filterChipBorder(enabled = true, selected = selected),
+                                        border = if (isFresh || isTrendy) null else FilterChipDefaults.filterChipBorder(enabled = true, selected = selected),
                                         colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
-                                            selectedLabelColor = Color.White,
-                                            containerColor = if (isFresh) colors.surfaceElevated else Color.Unspecified,
-                                            labelColor = if (isFresh) colors.textPrimary else Color.Unspecified
+                                            selectedContainerColor = when {
+                                                isTrendy -> colors.trendyPillBg
+                                                isFresh -> colors.freshPurple
+                                                else -> colors.primary
+                                            },
+                                            selectedLabelColor = if (isTrendy) colors.trendyPillContent else Color.White,
+                                            containerColor = if (isFresh || isTrendy) colors.surfaceElevated else Color.Unspecified,
+                                            labelColor = if (isFresh || isTrendy) colors.textPrimary else Color.Unspecified
                                         ),
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
@@ -487,12 +507,16 @@ fun AudioMixerScreen(
                                         selected = selected,
                                         onClick = { viewModel.setMicAgcStrength(strength) },
                                         label = { Text(strength.label, fontSize = 12.sp, maxLines = 1) },
-                                        border = if (isFresh) null else FilterChipDefaults.filterChipBorder(enabled = true, selected = selected),
+                                        border = if (isFresh || isTrendy) null else FilterChipDefaults.filterChipBorder(enabled = true, selected = selected),
                                         colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
-                                            selectedLabelColor = Color.White,
-                                            containerColor = if (isFresh) colors.surfaceElevated else Color.Unspecified,
-                                            labelColor = if (isFresh) colors.textPrimary else Color.Unspecified
+                                            selectedContainerColor = when {
+                                                isTrendy -> colors.trendyPillBg
+                                                isFresh -> colors.freshPurple
+                                                else -> colors.primary
+                                            },
+                                            selectedLabelColor = if (isTrendy) colors.trendyPillContent else Color.White,
+                                            containerColor = if (isFresh || isTrendy) colors.surfaceElevated else Color.Unspecified,
+                                            labelColor = if (isFresh || isTrendy) colors.textPrimary else Color.Unspecified
                                         ),
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
@@ -530,7 +554,7 @@ fun AudioMixerScreen(
                 onClick = onBack,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(if (isTrendy) 58.dp else 52.dp)
                     .then(
                         when {
                             isFresh -> Modifier.freshPrimaryButton(colors.freshPurple, cornerRadius = 16.dp)
@@ -542,10 +566,20 @@ fun AudioMixerScreen(
                     )
                     .testTag("save_audio_mixer_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isFresh || isColorful) Color.Transparent else colors.primary,
-                    contentColor = Color.White
+                    containerColor = when {
+                        isTrendy -> colors.trendyPillBg
+                        isFresh || isColorful -> Color.Transparent
+                        else -> colors.primary
+                    },
+                    contentColor = if (isTrendy) colors.trendyPillContent else Color.White
                 ),
-                shape = RoundedCornerShape(if (isFresh) 16.dp else 14.dp)
+                shape = RoundedCornerShape(
+                    when {
+                        isTrendy -> 999.dp
+                        isFresh -> 16.dp
+                        else -> 14.dp
+                    }
+                )
             ) {
                 Text("Apply Audio Settings", fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }

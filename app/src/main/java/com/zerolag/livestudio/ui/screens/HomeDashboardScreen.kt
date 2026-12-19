@@ -51,6 +51,8 @@ import com.zerolag.livestudio.ui.components.HomeDashboardSkeleton
 import com.zerolag.livestudio.ui.components.KuGradientIconTile
 import com.zerolag.livestudio.ui.components.KuSectionLabel
 import com.zerolag.livestudio.ui.components.StudioHeader
+import com.zerolag.livestudio.ui.components.TrendyHeroBroadcastIllustration
+import com.zerolag.livestudio.ui.components.TrendyTile
 import com.zerolag.livestudio.ui.components.freshCard
 import com.zerolag.livestudio.ui.components.freshPrimaryButton
 import com.zerolag.livestudio.ui.components.kuAccentCard
@@ -60,6 +62,10 @@ import com.zerolag.livestudio.ui.components.kuPressScale
 import com.zerolag.livestudio.ui.components.kuPrimaryCtaBrush
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
 import com.zerolag.livestudio.ui.components.softTint
+import com.zerolag.livestudio.ui.components.trendyCard
+import com.zerolag.livestudio.ui.components.trendyPillButton
+import com.zerolag.livestudio.ui.components.trendyShortcutAccent
+import com.zerolag.livestudio.ui.components.trendyShortcutPastel
 import com.zerolag.livestudio.util.formatBitrate
 
 @Composable
@@ -135,6 +141,7 @@ fun HomeDashboardScreen(
                     }
                     val isBannerColorful = KuTheme.isColorful
                     val isBannerFresh = KuTheme.isFresh
+                    val isBannerTrendy = KuTheme.isTrendy
                     val updateBannerBrush = remember(isBannerColorful, isBannerFresh, colors.liveRed, colors.freshPink) {
                         when {
                             isBannerFresh -> Brush.horizontalGradient(listOf(colors.freshPink, colors.freshPink))
@@ -142,34 +149,71 @@ fun HomeDashboardScreen(
                             else -> Brush.horizontalGradient(listOf(colors.liveRed, colors.liveRed))
                         }
                     }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .then(
-                                if (isBannerFresh) Modifier.background(colors.freshPink)
-                                else Modifier.background(updateBannerBrush)
+                    if (isBannerTrendy) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(colors.background)
+                                .windowInsetsPadding(kuSafeScreenInsets().only(WindowInsetsSides.Horizontal))
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.trendyPink)
+                                    .clickable(onClick = onUpdateBannerClick)
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                    .testTag("home_update_available_bar"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = updateBannerText,
+                                    tint = colors.trendyAccentPink,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = updateBannerText,
+                                    color = colors.trendyAccentPink,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .then(
+                                    if (isBannerFresh) Modifier.background(colors.freshPink)
+                                    else Modifier.background(updateBannerBrush)
+                                )
+                                .clickable(onClick = onUpdateBannerClick)
+                                .windowInsetsPadding(kuSafeScreenInsets().only(WindowInsetsSides.Horizontal))
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                                .testTag("home_update_available_bar"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = updateBannerText,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
                             )
-                            .clickable(onClick = onUpdateBannerClick)
-                            .windowInsetsPadding(kuSafeScreenInsets().only(WindowInsetsSides.Horizontal))
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
-                            .testTag("home_update_available_bar"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SystemUpdate,
-                            contentDescription = updateBannerText,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = updateBannerText,
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = updateBannerText,
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
                 BottomNavBar(currentRoute = "home", onNavigate = onNavigate)
@@ -194,6 +238,7 @@ fun HomeDashboardScreen(
                 streamState == StreamState.ERROR
             val isColorful = KuTheme.isColorful
             val isFresh = KuTheme.isFresh
+            val isTrendy = KuTheme.isTrendy
             val primaryGradient = remember(colors.primary, colors.secondary, isColorful) {
                 if (isColorful) {
                     kuPrimaryCtaBrush()
@@ -227,180 +272,192 @@ fun HomeDashboardScreen(
             ) {
                 // Hero Start Live Card
                 item(key = "main_action_card") {
-                    val heroCorner = if (isFresh) 20.dp else 22.dp
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(
-                                if (isFresh) Modifier.freshCard(cornerRadius = heroCorner)
-                                else Modifier.kuColorfulBorder(KuAccent.PURPLE_MAGENTA, cornerRadius = heroCorner)
-                            ),
-                        colors = CardDefaults.cardColors(containerColor = colors.surface),
-                        shape = RoundedCornerShape(heroCorner)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                when (streamState) {
-                                                    StreamState.LIVE -> colors.liveRed
-                                                    StreamState.RECONNECTING, StreamState.STALLED, StreamState.CONNECTING,
-                                                    StreamState.PREPARING, StreamState.PAUSED,
-                                                    StreamState.ERROR -> colors.warningOrange
-                                                    else -> colors.success
-                                                }
-                                            )
-                                    )
-                                    Text(
-                                        text = when (streamState) {
-                                            StreamState.LIVE -> "Broadcasting Live"
-                                            StreamState.PAUSED -> "Stream Paused"
-                                            StreamState.RECONNECTING -> "Reconnecting..."
-                                            StreamState.STALLED -> "Stream Stalled"
-                                            StreamState.CONNECTING, StreamState.PREPARING -> "Connecting..."
-                                            StreamState.ERROR -> "Check Connection"
-                                            else -> "Ready to Stream"
-                                        },
-                                        color = colors.textPrimary,
-                                        style = if (isFresh) {
-                                            MaterialTheme.typography.headlineSmall
-                                        } else {
-                                            MaterialTheme.typography.titleSmall
-                                        },
-                                        fontWeight = if (isFresh) FontWeight.ExtraBold else FontWeight.Bold
-                                    )
-                                }
+                    if (isTrendy) {
+                        val heroBg = if (isLiveOrReconnecting) colors.trendyPink else colors.trendyGreen
+                        val heroAccent = if (isLiveOrReconnecting) colors.trendyAccentPink else colors.trendyAccentGreen
+                        val statusTitle = when (streamState) {
+                            StreamState.LIVE -> "Broadcasting Live"
+                            StreamState.PAUSED -> "Stream Paused"
+                            StreamState.RECONNECTING -> "Reconnecting..."
+                            StreamState.STALLED -> "Stream Stalled"
+                            StreamState.CONNECTING, StreamState.PREPARING -> "Connecting..."
+                            StreamState.ERROR -> "Check Connection"
+                            else -> "Ready to Stream"
+                        }
+                        val profileRes = selectedProfile?.resolution ?: "1080p"
+                        val profileFps = selectedProfile?.fps ?: 30
+                        val profileBitrate = formatBitrate(selectedProfile?.videoBitrateKbps ?: 4500)
+                        val buttonInteraction = remember { MutableInteractionSource() }
+                        val ctaBg = when {
+                            !isActionEnabled -> colors.surfaceElevated
+                            isLiveOrReconnecting -> colors.trendyAccentPink
+                            else -> colors.trendyPillBg
+                        }
+                        val ctaFg = when {
+                            !isActionEnabled -> colors.textMuted
+                            isLiveOrReconnecting -> Color.White
+                            else -> colors.trendyPillContent
+                        }
 
-                                Column(
-                                    horizontalAlignment = Alignment.End,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(if (isFresh) 999.dp else 8.dp))
-                                            .background(
-                                                when {
-                                                    isFresh -> colors.surfaceElevated
-                                                    activeCanvasMode == CanvasMode.VERTICAL -> colors.primary.copy(alpha = 0.18f)
-                                                    else -> colors.surfaceElevated
-                                                }
-                                            )
-                                            .then(
-                                                if (isFresh) {
-                                                    Modifier
-                                                } else {
-                                                    Modifier.border(
-                                                        width = 1.dp,
-                                                        color = if (activeCanvasMode == CanvasMode.VERTICAL) colors.primary else colors.border,
-                                                        shape = RoundedCornerShape(8.dp)
-                                                    )
-                                                }
-                                            )
-                                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                                            .testTag("home_canvas_mode_badge")
-                                    ) {
-                                        Text(
-                                            text = activeCanvasMode.badgeLabel,
-                                            color = when {
-                                                isFresh && activeCanvasMode == CanvasMode.VERTICAL -> colors.freshPurple
-                                                activeCanvasMode == CanvasMode.VERTICAL -> colors.primary
-                                                else -> colors.textMuted
-                                            },
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1
-                                        )
-                                    }
-
-                                    val profileRes = selectedProfile?.resolution ?: "1080p"
-                                    val profileFps = selectedProfile?.fps ?: 30
-                                    val profileBitrate = formatBitrate(selectedProfile?.videoBitrateKbps ?: 4500)
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(if (isFresh) 999.dp else 10.dp))
-                                            .background(
-                                                when {
-                                                    isFresh -> colors.surfaceElevated
-                                                    isColorful -> KuAccent.CYAN_BLUE.softTint(colors.isDark)
-                                                    else -> colors.accentSoft
-                                                }
-                                            )
-                                            .then(
-                                                if (!isFresh && isColorful) {
-                                                    Modifier.border(
-                                                        1.dp,
-                                                        KuAccent.CYAN_BLUE.start.copy(alpha = 0.45f),
-                                                        RoundedCornerShape(10.dp)
-                                                    )
-                                                } else {
-                                                    Modifier
-                                                }
-                                            )
-                                            .clickable { onNavigate("quality") }
-                                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                                    ) {
-                                        Text(
-                                            text = "$profileRes • ${profileFps}fps • $profileBitrate",
-                                            color = when {
-                                                isFresh -> colors.freshPurple
-                                                isColorful -> if (colors.isDark) KuAccent.CYAN_BLUE.start else KuAccent.CYAN_BLUE.end
-                                                else -> colors.onAccentSoft
-                                            },
-                                            style = KuMonoMetricStyle.copy(fontSize = 11.sp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            val buttonInteraction = remember { MutableInteractionSource() }
-                            val freshCtaColor = when {
-                                !isActionEnabled -> colors.surfaceElevated
-                                isLiveOrReconnecting -> colors.liveRed
-                                else -> colors.freshPink
-                            }
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(54.dp)
-                                    .kuPressScale(buttonInteraction)
-                                    .then(
-                                        when {
-                                            isFresh -> Modifier.freshPrimaryButton(
-                                                color = freshCtaColor,
-                                                cornerRadius = 16.dp,
-                                                enabled = isActionEnabled
+                                    .trendyCard(cornerRadius = 26.dp, containerColor = heroBg)
+                                    .padding(20.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(9.dp)
+                                                    .clip(CircleShape)
+                                                    .background(heroAccent)
                                             )
-                                            isColorful && isActionEnabled && !isLiveOrReconnecting && !KuTheme.reducedMotion ->
-                                                Modifier
-                                                    .shadow(10.dp, RoundedCornerShape(15.dp), clip = false)
-                                                    .clip(RoundedCornerShape(15.dp))
-                                                    .background(ctaBrush)
-                                            else -> Modifier
-                                                .clip(RoundedCornerShape(15.dp))
-                                                .background(ctaBrush)
+                                            Text(
+                                                text = statusTitle,
+                                                color = colors.textPrimary,
+                                                style = MaterialTheme.typography.headlineSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                letterSpacing = (-0.4).sp
+                                            )
                                         }
+
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (colors.isDark) colors.surfaceElevated
+                                                        else Color.White.copy(alpha = 0.78f)
+                                                    )
+                                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                                    .testTag("home_canvas_mode_badge")
+                                            ) {
+                                                Text(
+                                                    text = activeCanvasMode.badgeLabel,
+                                                    color = colors.textPrimary,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (colors.isDark) colors.surfaceElevated
+                                                        else Color.White.copy(alpha = 0.78f)
+                                                    )
+                                                    .clickable { onNavigate("quality") }
+                                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "$profileRes • ${profileFps}fps • $profileBitrate",
+                                                    color = colors.textPrimary,
+                                                    style = KuMonoMetricStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.width(8.dp))
+
+                                    TrendyHeroBroadcastIllustration(
+                                        accentColor = heroAccent,
+                                        surfaceColor = if (colors.isDark) colors.surface else Color.White,
+                                        modifier = Modifier.size(66.dp)
                                     )
+                                }
+                            }
+
+                            // Two small pastel tiles for RTMP Setup & Video Quality
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 52.dp)
+                                        .trendyCard(cornerRadius = 22.dp, containerColor = colors.trendyBlue)
+                                        .clickable { onNavigate("rtmp_config?destination=CUSTOM_RTMP") }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Dns,
+                                        contentDescription = null,
+                                        tint = colors.trendyAccentBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        "RTMP Setup",
+                                        color = colors.textPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 52.dp)
+                                        .trendyCard(cornerRadius = 22.dp, containerColor = colors.trendyPeach)
+                                        .clickable { onNavigate("quality") }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.HighQuality,
+                                        contentDescription = null,
+                                        tint = colors.trendyAccentOrange,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        "Video Quality",
+                                        color = colors.textPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            // Big 58dp fully rounded dark pill Start Live button (light pill in Dark/AMOLED)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(58.dp)
+                                    .kuPressScale(buttonInteraction)
+                                    .trendyPillButton(containerColor = ctaBg, enabled = isActionEnabled)
                                     .clickable(
                                         enabled = isActionEnabled,
                                         interactionSource = buttonInteraction,
-                                        indication = ripple(color = Color.White),
+                                        indication = ripple(color = ctaFg),
                                         onClick = {
                                             when (streamState) {
                                                 StreamState.LIVE, StreamState.STALLED, StreamState.PAUSED, StreamState.RECONNECTING -> showEndConfirmDialog = true
@@ -423,7 +480,7 @@ fun HomeDashboardScreen(
                                             else -> Icons.Rounded.PlayArrow
                                         },
                                         contentDescription = "Stream Control",
-                                        tint = if (isActionEnabled) Color.White else colors.textMuted
+                                        tint = ctaFg
                                     )
                                     Text(
                                         text = when (streamState) {
@@ -436,95 +493,313 @@ fun HomeDashboardScreen(
                                             StreamState.ERROR -> "Retry Broadcast"
                                             else -> "Start Live"
                                         },
-                                        color = if (isActionEnabled) Color.White else colors.textMuted,
+                                        color = ctaFg,
                                         fontSize = 16.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        }
+                    } else {
+                        val heroCorner = if (isFresh) 20.dp else 22.dp
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (isFresh) Modifier.freshCard(cornerRadius = heroCorner)
+                                    else Modifier.kuColorfulBorder(KuAccent.PURPLE_MAGENTA, cornerRadius = heroCorner)
+                                ),
+                            colors = CardDefaults.cardColors(containerColor = colors.surface),
+                            shape = RoundedCornerShape(heroCorner)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
-                                OutlinedButton(
-                                    onClick = { onNavigate("rtmp_config?destination=CUSTOM_RTMP") },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp),
-                                    shape = RoundedCornerShape(if (isFresh) 50 else 12),
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        containerColor = if (isFresh) colors.surfaceElevated else Color.Transparent
-                                    ),
-                                    border = when {
-                                        isFresh && !colors.isDark -> null
-                                        isFresh -> androidx.compose.foundation.BorderStroke(1.dp, colors.border)
-                                        isColorful -> androidx.compose.foundation.BorderStroke(
-                                            1.dp,
-                                            KuAccent.CYAN_BLUE.start.copy(alpha = 0.55f)
-                                        )
-                                        else -> ButtonDefaults.outlinedButtonBorder(enabled = true)
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 10.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        Icons.Rounded.Dns,
-                                        contentDescription = null,
-                                        tint = when {
-                                            isFresh -> colors.freshBlue
-                                            isColorful -> KuAccent.CYAN_BLUE.start
-                                            else -> colors.primary
-                                        },
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        "RTMP Setup",
-                                        color = colors.textPrimary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    when (streamState) {
+                                                        StreamState.LIVE -> colors.liveRed
+                                                        StreamState.RECONNECTING, StreamState.STALLED, StreamState.CONNECTING,
+                                                        StreamState.PREPARING, StreamState.PAUSED,
+                                                        StreamState.ERROR -> colors.warningOrange
+                                                        else -> colors.success
+                                                    }
+                                                )
+                                        )
+                                        Text(
+                                            text = when (streamState) {
+                                                StreamState.LIVE -> "Broadcasting Live"
+                                                StreamState.PAUSED -> "Stream Paused"
+                                                StreamState.RECONNECTING -> "Reconnecting..."
+                                                StreamState.STALLED -> "Stream Stalled"
+                                                StreamState.CONNECTING, StreamState.PREPARING -> "Connecting..."
+                                                StreamState.ERROR -> "Check Connection"
+                                                else -> "Ready to Stream"
+                                            },
+                                            color = colors.textPrimary,
+                                            style = if (isFresh) {
+                                                MaterialTheme.typography.headlineSmall
+                                            } else {
+                                                MaterialTheme.typography.titleSmall
+                                            },
+                                            fontWeight = if (isFresh) FontWeight.ExtraBold else FontWeight.Bold
+                                        )
+                                    }
+
+                                    Column(
+                                        horizontalAlignment = Alignment.End,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(if (isFresh) 999.dp else 8.dp))
+                                                .background(
+                                                    when {
+                                                        isFresh -> colors.surfaceElevated
+                                                        activeCanvasMode == CanvasMode.VERTICAL -> colors.primary.copy(alpha = 0.18f)
+                                                        else -> colors.surfaceElevated
+                                                    }
+                                                )
+                                                .then(
+                                                    if (isFresh) {
+                                                        Modifier
+                                                    } else {
+                                                        Modifier.border(
+                                                            width = 1.dp,
+                                                            color = if (activeCanvasMode == CanvasMode.VERTICAL) colors.primary else colors.border,
+                                                            shape = RoundedCornerShape(8.dp)
+                                                        )
+                                                    }
+                                                )
+                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                .testTag("home_canvas_mode_badge")
+                                        ) {
+                                            Text(
+                                                text = activeCanvasMode.badgeLabel,
+                                                color = when {
+                                                    isFresh && activeCanvasMode == CanvasMode.VERTICAL -> colors.freshPurple
+                                                    activeCanvasMode == CanvasMode.VERTICAL -> colors.primary
+                                                    else -> colors.textMuted
+                                                },
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1
+                                            )
+                                        }
+
+                                        val profileRes = selectedProfile?.resolution ?: "1080p"
+                                        val profileFps = selectedProfile?.fps ?: 30
+                                        val profileBitrate = formatBitrate(selectedProfile?.videoBitrateKbps ?: 4500)
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(if (isFresh) 999.dp else 10.dp))
+                                                .background(
+                                                    when {
+                                                        isFresh -> colors.surfaceElevated
+                                                        isColorful -> KuAccent.CYAN_BLUE.softTint(colors.isDark)
+                                                        else -> colors.accentSoft
+                                                    }
+                                                )
+                                                .then(
+                                                    if (!isFresh && isColorful) {
+                                                        Modifier.border(
+                                                            1.dp,
+                                                            KuAccent.CYAN_BLUE.start.copy(alpha = 0.45f),
+                                                            RoundedCornerShape(10.dp)
+                                                        )
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
+                                                .clickable { onNavigate("quality") }
+                                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                        ) {
+                                            Text(
+                                                text = "$profileRes • ${profileFps}fps • $profileBitrate",
+                                                color = when {
+                                                    isFresh -> colors.freshPurple
+                                                    isColorful -> if (colors.isDark) KuAccent.CYAN_BLUE.start else KuAccent.CYAN_BLUE.end
+                                                    else -> colors.onAccentSoft
+                                                },
+                                                style = KuMonoMetricStyle.copy(fontSize = 11.sp)
+                                            )
+                                        }
+                                    }
                                 }
 
-                                OutlinedButton(
-                                    onClick = { onNavigate("quality") },
+                                val buttonInteraction = remember { MutableInteractionSource() }
+                                val freshCtaColor = when {
+                                    !isActionEnabled -> colors.surfaceElevated
+                                    isLiveOrReconnecting -> colors.liveRed
+                                    else -> colors.freshPink
+                                }
+                                Box(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp),
-                                    shape = RoundedCornerShape(if (isFresh) 50 else 12),
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        containerColor = if (isFresh) colors.surfaceElevated else Color.Transparent
-                                    ),
-                                    border = when {
-                                        isFresh && !colors.isDark -> null
-                                        isFresh -> androidx.compose.foundation.BorderStroke(1.dp, colors.border)
-                                        isColorful -> androidx.compose.foundation.BorderStroke(
-                                            1.dp,
-                                            KuAccent.PURPLE_MAGENTA.start.copy(alpha = 0.55f)
+                                        .fillMaxWidth()
+                                        .height(54.dp)
+                                        .kuPressScale(buttonInteraction)
+                                        .then(
+                                            when {
+                                                isFresh -> Modifier.freshPrimaryButton(
+                                                    color = freshCtaColor,
+                                                    cornerRadius = 16.dp,
+                                                    enabled = isActionEnabled
+                                                )
+                                                isColorful && isActionEnabled && !isLiveOrReconnecting && !KuTheme.reducedMotion ->
+                                                    Modifier
+                                                        .shadow(10.dp, RoundedCornerShape(15.dp), clip = false)
+                                                        .clip(RoundedCornerShape(15.dp))
+                                                        .background(ctaBrush)
+                                                else -> Modifier
+                                                    .clip(RoundedCornerShape(15.dp))
+                                                    .background(ctaBrush)
+                                            }
                                         )
-                                        else -> ButtonDefaults.outlinedButtonBorder(enabled = true)
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 10.dp)
+                                        .clickable(
+                                            enabled = isActionEnabled,
+                                            interactionSource = buttonInteraction,
+                                            indication = ripple(color = Color.White),
+                                            onClick = {
+                                                when (streamState) {
+                                                    StreamState.LIVE, StreamState.STALLED, StreamState.PAUSED, StreamState.RECONNECTING -> showEndConfirmDialog = true
+                                                    else -> onStartLiveClick()
+                                                }
+                                            }
+                                        )
+                                        .testTag("start_live_button"),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        Icons.Rounded.HighQuality,
-                                        contentDescription = null,
-                                        tint = when {
-                                            isFresh -> colors.freshOrange
-                                            isColorful -> KuAccent.PURPLE_MAGENTA.start
-                                            else -> colors.primary
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = when (streamState) {
+                                                StreamState.LIVE, StreamState.STALLED, StreamState.PAUSED, StreamState.RECONNECTING -> Icons.Rounded.Stop
+                                                StreamState.PREPARING, StreamState.CONNECTING -> Icons.Rounded.HourglassTop
+                                                StreamState.ENDING -> Icons.Rounded.Stop
+                                                else -> Icons.Rounded.PlayArrow
+                                            },
+                                            contentDescription = "Stream Control",
+                                            tint = if (isActionEnabled) Color.White else colors.textMuted
+                                        )
+                                        Text(
+                                            text = when (streamState) {
+                                                StreamState.LIVE, StreamState.PAUSED -> "End Broadcast"
+                                                StreamState.STALLED -> "Stop Stalled Stream"
+                                                StreamState.RECONNECTING -> "Stop Reconnecting"
+                                                StreamState.PREPARING -> "Preparing Encoders..."
+                                                StreamState.CONNECTING -> "Connecting to RTMP..."
+                                                StreamState.ENDING -> "Stopping Stream..."
+                                                StreamState.ERROR -> "Retry Broadcast"
+                                                else -> "Start Live"
+                                            },
+                                            color = if (isActionEnabled) Color.White else colors.textMuted,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { onNavigate("rtmp_config?destination=CUSTOM_RTMP") },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp),
+                                        shape = RoundedCornerShape(if (isFresh) 50 else 12),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = if (isFresh) colors.surfaceElevated else Color.Transparent
+                                        ),
+                                        border = when {
+                                            isFresh && !colors.isDark -> null
+                                            isFresh -> androidx.compose.foundation.BorderStroke(1.dp, colors.border)
+                                            isColorful -> androidx.compose.foundation.BorderStroke(
+                                                1.dp,
+                                                KuAccent.CYAN_BLUE.start.copy(alpha = 0.55f)
+                                            )
+                                            else -> ButtonDefaults.outlinedButtonBorder(enabled = true)
                                         },
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        "Video Quality",
-                                        color = colors.textPrimary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1
-                                    )
+                                        contentPadding = PaddingValues(horizontal = 10.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Dns,
+                                            contentDescription = null,
+                                            tint = when {
+                                                isFresh -> colors.freshBlue
+                                                isColorful -> KuAccent.CYAN_BLUE.start
+                                                else -> colors.primary
+                                            },
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            "RTMP Setup",
+                                            color = colors.textPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = { onNavigate("quality") },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp),
+                                        shape = RoundedCornerShape(if (isFresh) 50 else 12),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = if (isFresh) colors.surfaceElevated else Color.Transparent
+                                        ),
+                                        border = when {
+                                            isFresh && !colors.isDark -> null
+                                            isFresh -> androidx.compose.foundation.BorderStroke(1.dp, colors.border)
+                                            isColorful -> androidx.compose.foundation.BorderStroke(
+                                                1.dp,
+                                                KuAccent.PURPLE_MAGENTA.start.copy(alpha = 0.55f)
+                                            )
+                                            else -> ButtonDefaults.outlinedButtonBorder(enabled = true)
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.HighQuality,
+                                            contentDescription = null,
+                                            tint = when {
+                                                isFresh -> colors.freshOrange
+                                                isColorful -> KuAccent.PURPLE_MAGENTA.start
+                                                else -> colors.primary
+                                            },
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            "Video Quality",
+                                            color = colors.textPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -708,6 +983,20 @@ fun StudioToolCard(
     val colors = KuTheme.colors
     val isColorful = KuTheme.isColorful
     val resolvedAccent = accent ?: KuAccent.PURPLE_MAGENTA
+    if (KuTheme.isTrendy) {
+        TrendyTile(
+            pastelColor = trendyShortcutPastel(title, colors),
+            accentColor = trendyShortcutAccent(title, colors),
+            icon = icon,
+            title = title,
+            subtitle = subtitle,
+            onClick = onClick,
+            modifier = modifier,
+            badgeText = badgeText?.takeIf { it.isNotBlank() },
+            badgeTag = badgeText?.takeIf { it.isNotBlank() }?.let { "studio_tool_card_badge_${title.lowercase()}" }
+        )
+        return
+    }
     if (KuTheme.isFresh) {
         FreshTile(
             color = kuAccentToFreshColor(resolvedAccent, colors),

@@ -104,6 +104,8 @@ import com.zerolag.livestudio.ui.components.kuPrimaryCtaBrush
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
 import com.zerolag.livestudio.ui.components.kuTopBarInsets
 import com.zerolag.livestudio.ui.components.softTint
+import com.zerolag.livestudio.ui.components.trendyCard
+import com.zerolag.livestudio.ui.components.trendyPillButton
 import com.zerolag.livestudio.util.MediaStorageUtil
 import com.zerolag.livestudio.util.formatUptimeSeconds
 import kotlinx.coroutines.delay
@@ -1697,18 +1699,20 @@ fun LiveStudioScreen(
                     ) {
                         val isColorful = KuTheme.isColorful
                         val isFreshBar = KuTheme.isFresh
+                        val isTrendyBar = KuTheme.isTrendy
                         Button(
                             onClick = { showAddSourceSheet = true },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isFreshBar || isColorful) Color.Transparent else colors.primary,
-                                contentColor = Color.White
+                                containerColor = if (isTrendyBar || isFreshBar || isColorful) Color.Transparent else colors.primary,
+                                contentColor = if (isTrendyBar) colors.trendyPillContent else Color.White
                             ),
-                            shape = RoundedCornerShape(if (isFreshBar) 12.dp else 10.dp),
+                            shape = RoundedCornerShape(if (isTrendyBar) 999.dp else if (isFreshBar) 12.dp else 10.dp),
                             contentPadding = PaddingValues(0.dp),
                             modifier = Modifier
                                 .heightIn(min = 44.dp)
                                 .then(
                                     when {
+                                        isTrendyBar -> Modifier.trendyPillButton(colors.trendyPillBg)
                                         isFreshBar -> Modifier.freshPrimaryButton(colors.freshPurple, cornerRadius = 12.dp)
                                         isColorful -> Modifier
                                             .clip(RoundedCornerShape(10.dp))
@@ -1731,8 +1735,9 @@ fun LiveStudioScreen(
                         if (hasScreen) {
                             OutlinedButton(
                                 onClick = onResetScreenLayout,
-                                shape = RoundedCornerShape(if (isFreshBar) 12.dp else 10.dp),
+                                shape = RoundedCornerShape(if (isTrendyBar) 999.dp else if (isFreshBar) 12.dp else 10.dp),
                                 border = when {
+                                    isTrendyBar -> androidx.compose.foundation.BorderStroke(1.dp, colors.trendyAccentBlue)
                                     isFreshBar -> androidx.compose.foundation.BorderStroke(1.dp, colors.freshBlue)
                                     isColorful -> androidx.compose.foundation.BorderStroke(
                                         1.dp,
@@ -1748,6 +1753,7 @@ fun LiveStudioScreen(
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp),
                                     tint = when {
+                                        isTrendyBar -> colors.trendyAccentBlue
                                         isFreshBar -> colors.freshBlue
                                         isColorful -> KuAccent.CYAN_BLUE.start
                                         else -> colors.primary
@@ -1875,10 +1881,11 @@ fun LiveStudioScreen(
                             // Live Telemetry & Mic / Game Audio Sliders
                             val isColorfulPanel = KuTheme.isColorful
                             val isFreshPanel = KuTheme.isFresh
+                            val isTrendyPanel = KuTheme.isTrendy
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .kuAccentCard(KuAccent.EMERALD_TEAL, cornerRadius = 14.dp)
+                                    .kuAccentCard(KuAccent.EMERALD_TEAL, cornerRadius = if (isTrendyPanel) 22.dp else 14.dp)
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
@@ -1890,6 +1897,7 @@ fun LiveStudioScreen(
                                     Text(
                                         text = "AUDIO MIXER",
                                         color = when {
+                                            isTrendyPanel -> colors.trendyAccentGreen
                                             isFreshPanel -> colors.freshGreen
                                             isColorfulPanel -> KuAccent.EMERALD_TEAL.start
                                             else -> colors.textMuted
@@ -1901,6 +1909,7 @@ fun LiveStudioScreen(
                                     Text(
                                         text = "$bitrateKbps kbps • $fps fps",
                                         color = when {
+                                            isTrendyPanel -> colors.trendyAccentBlue
                                             isFreshPanel -> colors.freshBlue
                                             isColorfulPanel -> KuAccent.CYAN_BLUE.start
                                             else -> colors.primary
@@ -1925,6 +1934,7 @@ fun LiveStudioScreen(
                                             contentDescription = if (isMicMuted) "Unmute Mic" else "Mute Mic",
                                             tint = when {
                                                 isMicMuted -> colors.warningOrange
+                                                isTrendyPanel -> colors.trendyAccentPink
                                                 isFreshPanel -> colors.freshPink
                                                 isColorfulPanel -> KuAccent.PINK_ROSE.start
                                                 else -> colors.primary
@@ -1943,7 +1953,7 @@ fun LiveStudioScreen(
                                         value = if (isMicMuted) 0f else micVolume.coerceIn(0f, 3f),
                                         onValueChange = onSetMicVolume,
                                         valueRange = 0f..3f,
-                                        accentColor = colors.freshPink,
+                                        accentColor = if (isTrendyPanel) colors.trendyAccentPink else colors.freshPink,
                                         defaultThumbColor = if (isColorfulPanel) KuAccent.PINK_ROSE.start else colors.primary,
                                         defaultActiveTrackColor = if (isColorfulPanel) KuAccent.PINK_ROSE.start else colors.primary,
                                         modifier = Modifier
@@ -1973,6 +1983,7 @@ fun LiveStudioScreen(
                                             contentDescription = if (isInternalMuted) "Unmute Game Audio" else "Mute Game Audio",
                                             tint = when {
                                                 isInternalMuted -> colors.warningOrange
+                                                isTrendyPanel -> colors.trendyAccentBlue
                                                 isFreshPanel -> colors.freshBlue
                                                 isColorfulPanel -> KuAccent.CYAN_BLUE.start
                                                 else -> colors.secondary
@@ -1991,7 +2002,7 @@ fun LiveStudioScreen(
                                         value = if (isInternalMuted) 0f else internalVolume.coerceIn(0f, 1f),
                                         onValueChange = onSetInternalVolume,
                                         valueRange = 0f..1f,
-                                        accentColor = colors.freshBlue,
+                                        accentColor = if (isTrendyPanel) colors.trendyAccentBlue else colors.freshBlue,
                                         defaultThumbColor = if (isColorfulPanel) KuAccent.CYAN_BLUE.start else colors.secondary,
                                         defaultActiveTrackColor = if (isColorfulPanel) KuAccent.CYAN_BLUE.start else colors.secondary,
                                         modifier = Modifier
@@ -2308,16 +2319,20 @@ fun LayerControlPanel(
 ) {
     val colors = KuTheme.colors
     val isFresh = KuTheme.isFresh
+    val isTrendy = KuTheme.isTrendy
     Card(
         modifier = Modifier
             .fillMaxSize()
             .padding(12.dp)
             .then(
-                if (isFresh) Modifier.freshCard(cornerRadius = 20.dp)
-                else Modifier.kuColorfulBorder(KuAccent.PURPLE_MAGENTA, cornerRadius = 16.dp)
+                when {
+                    isTrendy -> Modifier.trendyCard(cornerRadius = 24.dp)
+                    isFresh -> Modifier.freshCard(cornerRadius = 20.dp)
+                    else -> Modifier.kuColorfulBorder(KuAccent.PURPLE_MAGENTA, cornerRadius = 16.dp)
+                }
             ),
-        colors = CardDefaults.cardColors(containerColor = if (isFresh) Color.Transparent else colors.surface),
-        shape = RoundedCornerShape(if (isFresh) 20.dp else 16.dp)
+        colors = CardDefaults.cardColors(containerColor = if (isTrendy || isFresh) Color.Transparent else colors.surface),
+        shape = RoundedCornerShape(if (isTrendy) 24.dp else if (isFresh) 20.dp else 16.dp)
     ) {
         Column(
             modifier = Modifier
@@ -3772,6 +3787,7 @@ fun SourceOptionItem(
     val colors = KuTheme.colors
     val isColorful = KuTheme.isColorful
     val isFresh = KuTheme.isFresh
+    val isTrendy = KuTheme.isTrendy
     val mappedAccent = remember(accentColor) {
         when (accentColor) {
             ACCENT_GREEN_IMAGE -> KuAccent.EMERALD_TEAL
@@ -3785,16 +3801,16 @@ fun SourceOptionItem(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .kuAccentCard(mappedAccent, cornerRadius = 14.dp)
+            .kuAccentCard(mappedAccent, cornerRadius = if (isTrendy) 22.dp else 14.dp)
             .clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = if (isColorful || isFresh) Color.Transparent else colors.surfaceElevated),
-        shape = RoundedCornerShape(14.dp)
+        colors = CardDefaults.cardColors(containerColor = if (isColorful || isFresh || isTrendy) Color.Transparent else colors.surfaceElevated),
+        shape = RoundedCornerShape(if (isTrendy) 22.dp else 14.dp)
     ) {
         Row(
             modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (isColorful || isFresh) {
+            if (isColorful || isFresh || isTrendy) {
                 KuGradientIconTile(
                     icon = icon,
                     contentDescription = null,
@@ -4040,6 +4056,7 @@ private fun StudioModeToggleHeader(
     val colors = KuTheme.colors
     val isColorful = KuTheme.isColorful
     val isFresh = KuTheme.isFresh
+    val isTrendy = KuTheme.isTrendy
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -4049,9 +4066,9 @@ private fun StudioModeToggleHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(if (isTrendy) 999.dp else 10.dp))
                 .background(colors.surface)
-                .kuColorfulBorder(KuAccent.PURPLE_MAGENTA, cornerRadius = 10.dp)
+                .kuColorfulBorder(KuAccent.PURPLE_MAGENTA, cornerRadius = if (isTrendy) 999.dp else 10.dp)
                 .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -4064,6 +4081,7 @@ private fun StudioModeToggleHeader(
                     else -> null
                 }
                 val flatPillColor = when {
+                    isSelected && isTrendy -> colors.trendyPillBg
                     isSelected && isFresh && mode == CanvasMode.LANDSCAPE -> colors.freshPurple
                     isSelected && isFresh && mode == CanvasMode.VERTICAL -> colors.freshPink
                     isSelected -> colors.primary
@@ -4073,7 +4091,7 @@ private fun StudioModeToggleHeader(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 34.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(if (isTrendy) 999.dp else 8.dp))
                         .then(
                             if (pillBrush != null) {
                                 Modifier.background(pillBrush)
@@ -4092,6 +4110,7 @@ private fun StudioModeToggleHeader(
                     Text(
                         text = mode.shortToggleLabel,
                         color = when {
+                            isSelected && isTrendy -> colors.trendyPillContent
                             isSelected -> Color.White
                             isLocked -> colors.textMuted.copy(alpha = 0.6f)
                             else -> colors.textPrimary

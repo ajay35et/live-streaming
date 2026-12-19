@@ -87,6 +87,7 @@ import com.zerolag.livestudio.data.models.PngTuberProfile
 import com.zerolag.livestudio.ui.components.FreshScreenHeader
 import com.zerolag.livestudio.ui.components.KuSectionLabel
 import com.zerolag.livestudio.ui.components.PngTuberSlotPreview
+import com.zerolag.livestudio.ui.components.TrendyScreenHeader
 import com.zerolag.livestudio.ui.components.freshCard
 import com.zerolag.livestudio.ui.components.freshPrimaryButton
 import com.zerolag.livestudio.ui.components.kuAccentCard
@@ -94,6 +95,8 @@ import com.zerolag.livestudio.ui.components.kuColorfulBorder
 import com.zerolag.livestudio.ui.components.kuPrimaryCtaBrush
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
 import com.zerolag.livestudio.ui.components.kuTopBarInsets
+import com.zerolag.livestudio.ui.components.trendyCard
+import com.zerolag.livestudio.ui.components.trendyPillButton
 import com.zerolag.livestudio.util.MediaStorageUtil
 import kotlinx.coroutines.launch
 
@@ -144,10 +147,69 @@ fun PngTuberManagerScreen(
 
     val isFresh = KuTheme.isFresh
     val isColorful = KuTheme.isColorful
+    val isTrendy = KuTheme.isTrendy
 
     Scaffold(
         topBar = {
-            if (isFresh) {
+            if (isTrendy) {
+                TrendyScreenHeader(
+                    title = "PNGTuber",
+                    onBack = onBack,
+                    backButtonTag = "pngtuber_back_button",
+                    titleContent = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "PNGTuber",
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 22.sp,
+                                letterSpacing = (-0.3).sp
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(colors.trendyLilac)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "BETA",
+                                    color = colors.trendyAccentPurple,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                    },
+                    actions = {
+                        Button(
+                            onClick = { showCreateDialog = true },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.Transparent,
+                                contentColor = colors.trendyPillContent
+                            ),
+                            shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(0.dp),
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .heightIn(min = 48.dp)
+                                .trendyPillButton(colors.trendyPillBg)
+                                .testTag("pngtuber_create_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Create", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                )
+            } else if (isFresh) {
                 FreshScreenHeader(
                     title = "PNGTuber",
                     onBack = onBack,
@@ -444,6 +506,7 @@ private fun PngTuberProfileRowCard(
     val colors = KuTheme.colors
     val isFresh = KuTheme.isFresh
     val isColorful = KuTheme.isColorful
+    val isTrendy = KuTheme.isTrendy
     val cardAccent = if (profile.isBuiltInDefault) KuAccent.PURPLE_MAGENTA else KuAccent.AMBER_GOLD
     val freshTileColor = remember(index, colors) {
         val cycle = listOf(
@@ -455,20 +518,33 @@ private fun PngTuberProfileRowCard(
         )
         cycle[index % cycle.size]
     }
+    val trendyPastelBg = remember(index, colors) {
+        val cycle = listOf(
+            colors.trendyLilac,
+            colors.trendyYellow,
+            colors.trendyBlue,
+            colors.trendyPink,
+            colors.trendyMint
+        )
+        cycle[index % cycle.size]
+    }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .then(
-                if (isFresh) {
-                    Modifier.freshCard(cornerRadius = 20.dp)
-                } else {
-                    Modifier.kuAccentCard(cardAccent, cornerRadius = 18.dp, selected = profile.isBuiltInDefault && isColorful)
+                when {
+                    isTrendy -> Modifier.trendyCard(
+                        cornerRadius = 24.dp,
+                        containerColor = if (profile.isBuiltInDefault) colors.trendyLilac else trendyPastelBg
+                    )
+                    isFresh -> Modifier.freshCard(cornerRadius = 20.dp)
+                    else -> Modifier.kuAccentCard(cardAccent, cornerRadius = 18.dp, selected = profile.isBuiltInDefault && isColorful)
                 }
             )
             .testTag("pngtuber_profile_card_${profile.id}"),
-        shape = RoundedCornerShape(if (isFresh) 20.dp else 18.dp),
+        shape = RoundedCornerShape(if (isTrendy) 24.dp else if (isFresh) 20.dp else 18.dp),
         color = Color.Transparent,
-        border = if (isColorful || isFresh) null else BorderStroke(
+        border = if (isColorful || isFresh || isTrendy) null else BorderStroke(
             1.dp,
             if (profile.isBuiltInDefault) colors.primary.copy(alpha = 0.45f) else colors.border
         )
@@ -483,10 +559,16 @@ private fun PngTuberProfileRowCard(
             Box(
                 modifier = Modifier
                     .size(58.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (isFresh) freshTileColor else colors.surfaceElevated)
+                    .clip(RoundedCornerShape(if (isTrendy) 16.dp else 14.dp))
+                    .background(
+                        when {
+                            isTrendy -> if (colors.isDark) colors.surfaceElevated else Color.White.copy(alpha = 0.85f)
+                            isFresh -> freshTileColor
+                            else -> colors.surfaceElevated
+                        }
+                    )
                     .then(
-                        if (isFresh) Modifier
+                        if (isFresh || isTrendy) Modifier
                         else Modifier.kuColorfulBorder(cardAccent, cornerRadius = 14.dp)
                     ),
                 contentAlignment = Alignment.Center

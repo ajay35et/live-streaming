@@ -14,11 +14,15 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToKey
 import androidx.test.core.app.ApplicationProvider
+import androidx.compose.ui.graphics.Color
+import com.example.ui.theme.KuAmoledBackground
 import com.example.ui.theme.KuDarkBackground
 import com.example.ui.theme.KuLiveTheme
 import com.example.ui.theme.KuStyle
 import com.example.ui.theme.KuTheme
 import com.example.ui.theme.KuThemeMode
+import com.example.ui.theme.KuTrendyLightBg
+import com.example.ui.theme.KuTrendyLightText
 import com.zerolag.livestudio.data.models.StreamState
 import com.zerolag.livestudio.data.preferences.StudioPreferences
 import com.zerolag.livestudio.streaming.service.buildRemoteControlHtml
@@ -61,14 +65,17 @@ class KuStyleRotationTest {
 
     @Test
     fun kuStyleFromString_parsesValidAndFallsBackToDefault() {
-        assertEquals(KuStyle.DEFAULT, KuStyle.fromString(null))
-        assertEquals(KuStyle.DEFAULT, KuStyle.fromString(""))
-        assertEquals(KuStyle.DEFAULT, KuStyle.fromString("unknown"))
+        assertEquals(KuStyle.FRESH, KuStyle.DEFAULT_APP_STYLE)
+        assertEquals(KuStyle.DEFAULT_APP_STYLE, KuStyle.fromString(null))
+        assertEquals(KuStyle.DEFAULT_APP_STYLE, KuStyle.fromString(""))
+        assertEquals(KuStyle.DEFAULT_APP_STYLE, KuStyle.fromString("unknown"))
         assertEquals(KuStyle.DEFAULT, KuStyle.fromString("DEFAULT"))
         assertEquals(KuStyle.COLOURFUL, KuStyle.fromString("COLOURFUL"))
         assertEquals(KuStyle.COLOURFUL, KuStyle.fromString("colourful"))
         assertEquals(KuStyle.FRESH, KuStyle.fromString("FRESH"))
         assertEquals(KuStyle.FRESH, KuStyle.fromString("fresh"))
+        assertEquals(KuStyle.TRENDY, KuStyle.fromString("TRENDY"))
+        assertEquals(KuStyle.TRENDY, KuStyle.fromString("trendy"))
     }
 
     @Test
@@ -176,8 +183,8 @@ class KuStyleRotationTest {
     @Test
     fun preferencesAndMaybeRotate_persistDefaultsAndSkipWhileLive() = runBlocking {
         val prefs = StudioPreferences(context)
-        assertEquals(KuStyle.DEFAULT, prefs.getUiStyleSync())
-        assertEquals(KuStyle.DEFAULT, prefs.uiStyle.first())
+        assertEquals(KuStyle.DEFAULT_APP_STYLE, prefs.getUiStyleSync())
+        assertEquals(KuStyle.DEFAULT_APP_STYLE, prefs.uiStyle.first())
         assertFalse(prefs.isStyleAutoSwitchEnabledSync())
         assertFalse(prefs.styleAutoSwitchEnabled.first())
         assertEquals("", prefs.getStyleLastRotationPeriodSync())
@@ -190,15 +197,15 @@ class KuStyleRotationTest {
         assertTrue(prefs.isStyleAutoSwitchEnabledSync())
 
         assertFalse(KuStyleRotation.maybeRotate(context, isStreamLive = false, nowMillis = h1Time, timeZone = tz))
-        assertEquals(KuStyle.DEFAULT, prefs.getUiStyleSync())
+        assertEquals(KuStyle.DEFAULT_APP_STYLE, prefs.getUiStyleSync())
         assertEquals("2026-04-H1", prefs.getStyleLastRotationPeriodSync())
 
         assertFalse(KuStyleRotation.maybeRotate(context, isStreamLive = true, nowMillis = h2Time, timeZone = tz))
-        assertEquals(KuStyle.DEFAULT, prefs.getUiStyleSync())
+        assertEquals(KuStyle.DEFAULT_APP_STYLE, prefs.getUiStyleSync())
         assertEquals("2026-04-H1", prefs.getStyleLastRotationPeriodSync())
 
         assertTrue(KuStyleRotation.maybeRotate(context, isStreamLive = false, nowMillis = h2Time, timeZone = tz, random = Random(7)))
-        assertNotEquals(KuStyle.DEFAULT, prefs.getUiStyleSync())
+        assertNotEquals(KuStyle.DEFAULT_APP_STYLE, prefs.getUiStyleSync())
         assertEquals(prefs.getUiStyleSync(), prefs.uiStyle.first())
         assertEquals("2026-04-H2", prefs.getStyleLastRotationPeriodSync())
     }
@@ -224,25 +231,33 @@ class KuStyleRotationTest {
     fun kuLiveTheme_colourfulFreshAndDefaultSupportLightDarkAndAmoled() {
         var isColorfulCaptured = false
         var isFreshCaptured = false
+        var isTrendyCaptured = false
         var bgCaptured = KuDarkBackground
+        var pillBgCaptured = Color.Transparent
+        var pillContentCaptured = Color.Transparent
         var style by mutableStateOf(KuStyle.COLOURFUL)
         var themeMode by mutableStateOf(KuThemeMode.DARK)
+        var amoled by mutableStateOf(false)
 
         composeRule.setContent {
             KuLiveTheme(
                 themeMode = themeMode,
-                amoledBlack = false,
+                amoledBlack = amoled,
                 style = style,
                 isStreamLive = true
             ) {
                 isColorfulCaptured = KuTheme.isColorful
                 isFreshCaptured = KuTheme.isFresh
+                isTrendyCaptured = KuTheme.isTrendy
                 bgCaptured = KuTheme.colors.background
+                pillBgCaptured = KuTheme.colors.trendyPillBg
+                pillContentCaptured = KuTheme.colors.trendyPillContent
             }
         }
         composeRule.waitForIdle()
         assertTrue(isColorfulCaptured)
         assertFalse(isFreshCaptured)
+        assertFalse(isTrendyCaptured)
         assertEquals(KuDarkBackground, bgCaptured)
 
         style = KuStyle.FRESH
@@ -250,7 +265,34 @@ class KuStyleRotationTest {
         composeRule.waitForIdle()
         assertFalse(isColorfulCaptured)
         assertTrue(isFreshCaptured)
+        assertFalse(isTrendyCaptured)
         assertNotEquals(KuDarkBackground, bgCaptured)
+
+        style = KuStyle.TRENDY
+        themeMode = KuThemeMode.LIGHT
+        amoled = false
+        composeRule.waitForIdle()
+        assertFalse(isColorfulCaptured)
+        assertFalse(isFreshCaptured)
+        assertTrue(isTrendyCaptured)
+        assertEquals(KuTrendyLightBg, bgCaptured)
+        assertEquals(KuTrendyLightText, pillBgCaptured)
+        assertEquals(Color.White, pillContentCaptured)
+
+        themeMode = KuThemeMode.DARK
+        amoled = false
+        composeRule.waitForIdle()
+        assertTrue(isTrendyCaptured)
+        assertEquals(Color(0xFFF2F6F4), pillBgCaptured)
+        assertEquals(KuTrendyLightText, pillContentCaptured)
+
+        themeMode = KuThemeMode.DARK
+        amoled = true
+        composeRule.waitForIdle()
+        assertTrue(isTrendyCaptured)
+        assertEquals(KuAmoledBackground, bgCaptured)
+        assertEquals(Color(0xFFF2F6F4), pillBgCaptured)
+        assertEquals(KuTrendyLightText, pillContentCaptured)
     }
 
     @Test
@@ -274,6 +316,8 @@ class KuStyleRotationTest {
         composeRule.onNodeWithText("Colourful").assertIsDisplayed()
         composeRule.onNodeWithTag("ui_style_option_fresh").assertIsDisplayed()
         composeRule.onNodeWithText("Fresh").assertIsDisplayed()
+        composeRule.onNodeWithTag("ui_style_option_trendy").assertIsDisplayed()
+        composeRule.onNodeWithText("Trendy").assertIsDisplayed()
         composeRule.onNodeWithTag("style_auto_switch").assertExists()
         composeRule.onNodeWithText("Change theme automatically").assertExists()
     }
@@ -366,6 +410,22 @@ class KuStyleRotationTest {
         composeRule.onNodeWithTag("update_later_button").assertIsDisplayed()
         composeRule.onNodeWithTag("update_now_button").assertIsDisplayed()
 
+        // TRENDY style renders with original tags in Light and Dark
+        style = KuStyle.TRENDY
+        themeMode = KuThemeMode.LIGHT
+        dlState = AppUpdateDownloadState.Idle
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("app_update_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("app_update_version_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("update_later_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("update_now_button").assertIsDisplayed()
+
+        themeMode = KuThemeMode.DARK
+        dlState = AppUpdateDownloadState.Downloading(progress = 0.50f, bytesDownloaded = 50L, totalBytes = 100L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("app_update_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("app_update_progress_bar").assertIsDisplayed()
+
         // DEFAULT style still renders identically with tags
         style = KuStyle.DEFAULT
         composeRule.waitForIdle()
@@ -396,6 +456,11 @@ class KuStyleRotationTest {
         composeRule.onNodeWithText("New beta update available").assertIsDisplayed()
 
         style = KuStyle.FRESH
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home_update_available_bar").assertIsDisplayed()
+        composeRule.onNodeWithText("New beta update available").assertIsDisplayed()
+
+        style = KuStyle.TRENDY
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("home_update_available_bar").assertIsDisplayed()
         composeRule.onNodeWithText("New beta update available").assertIsDisplayed()

@@ -29,6 +29,7 @@ import com.zerolag.livestudio.data.models.ScreenScaleMode
 import com.zerolag.livestudio.ui.components.FreshScreenHeader
 import com.zerolag.livestudio.ui.components.KuSectionLabel
 import com.zerolag.livestudio.ui.components.KuStyledSlider
+import com.zerolag.livestudio.ui.components.TrendyScreenHeader
 import com.zerolag.livestudio.ui.components.freshPrimaryButton
 import com.zerolag.livestudio.ui.components.kuAccentCard
 import com.zerolag.livestudio.ui.components.kuPrimaryCtaBrush
@@ -70,13 +71,14 @@ fun StreamQualityScreen(
     }
 
     val isFresh = KuTheme.isFresh
+    val isTrendy = KuTheme.isTrendy
 
     Scaffold(
         topBar = {
-            if (isFresh) {
-                FreshScreenHeader(title = "Video Quality", onBack = onBack)
-            } else {
-                TopAppBar(
+            when {
+                isTrendy -> TrendyScreenHeader(title = "Video Quality", onBack = onBack)
+                isFresh -> FreshScreenHeader(title = "Video Quality", onBack = onBack)
+                else -> TopAppBar(
                     title = { Text("Video Quality", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
                     navigationIcon = {
                         IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
@@ -211,10 +213,14 @@ fun StreamQualityScreen(
                     label = {
                         Text(if (isVertical) "SHORT VERTICAL (9:16)" else "LANDSCAPE (16:9)")
                     },
-                    border = if (isFresh) null else FilterChipDefaults.filterChipBorder(enabled = !isLive, selected = true),
+                    border = if (isFresh || isTrendy) null else FilterChipDefaults.filterChipBorder(enabled = !isLive, selected = true),
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
-                        selectedLabelColor = Color.White
+                        selectedContainerColor = when {
+                            isTrendy -> colors.trendyPillBg
+                            isFresh -> colors.freshPurple
+                            else -> colors.primary
+                        },
+                        selectedLabelColor = if (isTrendy) colors.trendyPillContent else Color.White
                     ),
                     modifier = Modifier.testTag(
                         if (isVertical) "orientation_vertical_chip" else "orientation_landscape_chip"
@@ -234,15 +240,19 @@ fun StreamQualityScreen(
                             onClick = { selectedScaleMode = mode },
                             enabled = !(isLive && mode == ScreenScaleMode.MATCH_SOURCE),
                             label = { Text(mode.label, fontSize = 12.sp) },
-                            border = if (isFresh) null else FilterChipDefaults.filterChipBorder(
+                            border = if (isFresh || isTrendy) null else FilterChipDefaults.filterChipBorder(
                                 enabled = !(isLive && mode == ScreenScaleMode.MATCH_SOURCE),
                                 selected = isSelected
                             ),
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
-                                selectedLabelColor = Color.White,
-                                containerColor = if (isFresh) colors.surfaceElevated else Color.Unspecified,
-                                labelColor = if (isFresh) colors.textPrimary else Color.Unspecified
+                                selectedContainerColor = when {
+                                    isTrendy -> colors.trendyPillBg
+                                    isFresh -> colors.freshPurple
+                                    else -> colors.primary
+                                },
+                                selectedLabelColor = if (isTrendy) colors.trendyPillContent else Color.White,
+                                containerColor = if (isFresh || isTrendy) colors.surfaceElevated else Color.Unspecified,
+                                labelColor = if (isFresh || isTrendy) colors.textPrimary else Color.Unspecified
                             ),
                             modifier = Modifier.testTag("quality_scale_mode_${mode.id.lowercase()}")
                         )
@@ -296,12 +306,16 @@ fun StreamQualityScreen(
                     onClick = { selectedFps = 30 },
                     enabled = !isLive,
                     label = { Text("30 FPS") },
-                    border = if (isFresh) null else FilterChipDefaults.filterChipBorder(enabled = !isLive, selected = selectedFps == 30),
+                    border = if (isFresh || isTrendy) null else FilterChipDefaults.filterChipBorder(enabled = !isLive, selected = selectedFps == 30),
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
-                        selectedLabelColor = Color.White,
-                        containerColor = if (isFresh) colors.surfaceElevated else Color.Unspecified,
-                        labelColor = if (isFresh) colors.textPrimary else Color.Unspecified
+                        selectedContainerColor = when {
+                            isTrendy -> colors.trendyPillBg
+                            isFresh -> colors.freshPurple
+                            else -> colors.primary
+                        },
+                        selectedLabelColor = if (isTrendy) colors.trendyPillContent else Color.White,
+                        containerColor = if (isFresh || isTrendy) colors.surfaceElevated else Color.Unspecified,
+                        labelColor = if (isFresh || isTrendy) colors.textPrimary else Color.Unspecified
                     )
                 )
                 FilterChip(
@@ -309,12 +323,16 @@ fun StreamQualityScreen(
                     onClick = { selectedFps = 60 },
                     enabled = !isLive,
                     label = { Text("60 FPS Smooth") },
-                    border = if (isFresh) null else FilterChipDefaults.filterChipBorder(enabled = !isLive, selected = selectedFps == 60),
+                    border = if (isFresh || isTrendy) null else FilterChipDefaults.filterChipBorder(enabled = !isLive, selected = selectedFps == 60),
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = if (isFresh) colors.freshPurple else colors.primary,
-                        selectedLabelColor = Color.White,
-                        containerColor = if (isFresh) colors.surfaceElevated else Color.Unspecified,
-                        labelColor = if (isFresh) colors.textPrimary else Color.Unspecified
+                        selectedContainerColor = when {
+                            isTrendy -> colors.trendyPillBg
+                            isFresh -> colors.freshPurple
+                            else -> colors.primary
+                        },
+                        selectedLabelColor = if (isTrendy) colors.trendyPillContent else Color.White,
+                        containerColor = if (isFresh || isTrendy) colors.surfaceElevated else Color.Unspecified,
+                        labelColor = if (isFresh || isTrendy) colors.textPrimary else Color.Unspecified
                     )
                 )
             }
@@ -331,6 +349,7 @@ fun StreamQualityScreen(
                 Text(
                     text = formatBitrate(snappedBitrateKbps),
                     color = when {
+                        isTrendy -> colors.trendyAccentBlue
                         isFresh -> colors.freshBlue
                         isColorful -> KuAccent.CYAN_BLUE.start
                         else -> colors.primary
@@ -373,7 +392,7 @@ fun StreamQualityScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(if (isTrendy) 58.dp else 52.dp)
                     .then(
                         when {
                             isFresh -> Modifier.freshPrimaryButton(colors.freshPurple, cornerRadius = 16.dp)
@@ -383,10 +402,20 @@ fun StreamQualityScreen(
                     )
                     .testTag("save_quality_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isFresh || isColorful) Color.Transparent else colors.primary,
-                    contentColor = Color.White
+                    containerColor = when {
+                        isTrendy -> colors.trendyPillBg
+                        isFresh || isColorful -> Color.Transparent
+                        else -> colors.primary
+                    },
+                    contentColor = if (isTrendy) colors.trendyPillContent else Color.White
                 ),
-                shape = RoundedCornerShape(if (isFresh) 16.dp else 14.dp)
+                shape = RoundedCornerShape(
+                    when {
+                        isTrendy -> 999.dp
+                        isFresh -> 16.dp
+                        else -> 14.dp
+                    }
+                )
             ) {
                 Text("Apply Quality Preset", fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }
@@ -403,7 +432,11 @@ fun QualityOptionCard(
     onClick: () -> Unit
 ) {
     val colors = KuTheme.colors
-    val cardCorner = if (KuTheme.isFresh) 20.dp else 16.dp
+    val cardCorner = when {
+        KuTheme.isTrendy -> 24.dp
+        KuTheme.isFresh -> 20.dp
+        else -> 16.dp
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()

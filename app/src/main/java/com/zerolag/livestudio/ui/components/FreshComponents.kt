@@ -151,16 +151,22 @@ fun KuSwitch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
-    if (KuTheme.isFresh) {
-        Switch(
+    when {
+        KuTheme.isFresh -> Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             enabled = enabled,
             colors = freshSwitchColors(),
             modifier = modifier
         )
-    } else {
-        Switch(
+        KuTheme.isTrendy -> Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            colors = trendySwitchColors(),
+            modifier = modifier
+        )
+        else -> Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             enabled = enabled,
@@ -184,7 +190,9 @@ fun KuStyledSlider(
     defaultThumbColor: Color = KuTheme.colors.primary
 ) {
     val colors = KuTheme.colors
-    if (KuTheme.isFresh) {
+    if (KuTheme.isFresh || KuTheme.isTrendy) {
+        val isTrendy = KuTheme.isTrendy
+        val resolvedAccent = if (isTrendy && accentColor == colors.freshPurple) colors.trendyPillBg else accentColor
         val interactionSource = remember { MutableInteractionSource() }
         Slider(
             value = value,
@@ -195,19 +203,29 @@ fun KuStyledSlider(
             onValueChangeFinished = onValueChangeFinished,
             interactionSource = interactionSource,
             thumb = {
-                Box(
-                    modifier = Modifier
-                        .size(22.dp)
-                        .shadow(
-                            elevation = if (colors.isDark) 0.dp else 4.dp,
-                            shape = CircleShape,
-                            clip = false,
-                            spotColor = accentColor.copy(alpha = 0.35f)
-                        )
-                        .clip(CircleShape)
-                        .background(Color.White)
-                        .border(5.dp, if (enabled) accentColor else accentColor.copy(alpha = 0.45f), CircleShape)
-                )
+                if (isTrendy) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(if (enabled) resolvedAccent else resolvedAccent.copy(alpha = 0.45f))
+                            .border(3.dp, colors.surface, CircleShape)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .shadow(
+                                elevation = if (colors.isDark) 0.dp else 4.dp,
+                                shape = CircleShape,
+                                clip = false,
+                                spotColor = accentColor.copy(alpha = 0.35f)
+                            )
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .border(5.dp, if (enabled) accentColor else accentColor.copy(alpha = 0.45f), CircleShape)
+                    )
+                }
             },
             track = { sliderState ->
                 val span = (sliderState.valueRange.endInclusive - sliderState.valueRange.start).coerceAtLeast(1e-5f)
@@ -224,7 +242,7 @@ fun KuStyledSlider(
                             .fillMaxWidth(fraction)
                             .fillMaxHeight()
                             .clip(CircleShape)
-                            .background(if (enabled) accentColor else accentColor.copy(alpha = 0.45f))
+                            .background(if (enabled) resolvedAccent else resolvedAccent.copy(alpha = 0.45f))
                     )
                 }
             },

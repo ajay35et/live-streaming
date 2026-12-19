@@ -38,11 +38,13 @@ import com.example.ui.theme.KuTheme
 import com.zerolag.livestudio.data.models.StreamDestination
 import com.zerolag.livestudio.ui.components.FreshScreenHeader
 import com.zerolag.livestudio.ui.components.KuGradientIconTile
+import com.zerolag.livestudio.ui.components.TrendyScreenHeader
 import com.zerolag.livestudio.ui.components.freshPrimaryButton
 import com.zerolag.livestudio.ui.components.kuAccentCard
 import com.zerolag.livestudio.ui.components.kuPrimaryCtaBrush
 import com.zerolag.livestudio.ui.components.kuSafeScreenInsets
 import com.zerolag.livestudio.ui.components.kuTopBarInsets
+import com.zerolag.livestudio.ui.components.trendyPillButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,12 +54,13 @@ fun DestinationSelectScreen(
 ) {
     val colors = KuTheme.colors
     val isFresh = KuTheme.isFresh
+    val isTrendy = KuTheme.isTrendy
     Scaffold(
         topBar = {
-            if (isFresh) {
-                FreshScreenHeader(title = "Select Destination", onBack = onBack)
-            } else {
-                TopAppBar(
+            when {
+                isTrendy -> TrendyScreenHeader(title = "Select Destination", onBack = onBack)
+                isFresh -> FreshScreenHeader(title = "Select Destination", onBack = onBack)
+                else -> TopAppBar(
                     title = { Text("Select Destination", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
                     navigationIcon = {
                         IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
@@ -86,7 +89,7 @@ fun DestinationSelectScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .kuAccentCard(KuAccent.CYAN_BLUE, cornerRadius = 16.dp, selected = true)
+                    .kuAccentCard(KuAccent.CYAN_BLUE, cornerRadius = if (isTrendy) 24.dp else 16.dp, selected = true)
                     .clickable { onSelectDestination(destination) }
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -142,11 +145,36 @@ fun RtmpConfigScreen(
 
     val isConfigured = savedRtmpUrl.isNotBlank() && savedStreamKey.isNotBlank()
     val isFresh = KuTheme.isFresh
+    val isTrendy = KuTheme.isTrendy
 
     Scaffold(
         topBar = {
-            if (isFresh) {
-                FreshScreenHeader(
+            when {
+                isTrendy -> TrendyScreenHeader(
+                    title = "RTMP Settings",
+                    onBack = if (isSaving) null else onBack,
+                    actions = {
+                        Box(
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    if (isConfigured) colors.trendyGreen
+                                    else colors.trendyYellow
+                                )
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .testTag("rtmp_saved_status_badge")
+                        ) {
+                            Text(
+                                text = if (isConfigured) "Saved" else "Not Set",
+                                color = if (isConfigured) colors.trendyAccentGreen else colors.trendyAccentOrange,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                )
+                isFresh -> FreshScreenHeader(
                     title = "RTMP Settings",
                     onBack = if (isSaving) null else onBack,
                     actions = {
@@ -170,8 +198,7 @@ fun RtmpConfigScreen(
                         }
                     }
                 )
-            } else {
-                TopAppBar(
+                else -> TopAppBar(
                     title = { Text("RTMP Settings", color = colors.textPrimary, fontWeight = FontWeight.Bold) },
                     navigationIcon = {
                         IconButton(onClick = onBack, enabled = !isSaving, modifier = Modifier.minimumInteractiveComponentSize()) {
@@ -322,8 +349,8 @@ fun RtmpConfigScreen(
                 colors = CardDefaults.cardColors(containerColor = Color.Transparent),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .kuAccentCard(KuAccent.EMERALD_TEAL, cornerRadius = 14.dp),
-                shape = RoundedCornerShape(14.dp)
+                    .kuAccentCard(KuAccent.EMERALD_TEAL, cornerRadius = if (isTrendy) 24.dp else 14.dp),
+                shape = RoundedCornerShape(if (isTrendy) 24.dp else 14.dp)
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
@@ -369,9 +396,10 @@ fun RtmpConfigScreen(
                 enabled = !isSaving,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(if (isTrendy) 58.dp else 52.dp)
                     .then(
                         when {
+                            isTrendy -> Modifier.trendyPillButton(colors.trendyPillBg, enabled = !isSaving)
                             isFresh -> Modifier.freshPrimaryButton(colors.freshPurple, cornerRadius = 16.dp, enabled = !isSaving)
                             isColorful && !isSaving -> Modifier.clip(RoundedCornerShape(14.dp)).background(kuPrimaryCtaBrush())
                             else -> Modifier
@@ -379,12 +407,12 @@ fun RtmpConfigScreen(
                     )
                     .testTag("save_rtmp_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isFresh || (isColorful && !isSaving)) Color.Transparent else colors.primary,
-                    contentColor = Color.White,
-                    disabledContainerColor = if (isFresh) Color.Transparent else colors.primary.copy(alpha = 0.5f),
-                    disabledContentColor = Color.White
+                    containerColor = if (isTrendy || isFresh || (isColorful && !isSaving)) Color.Transparent else colors.primary,
+                    contentColor = if (isTrendy) colors.trendyPillContent else Color.White,
+                    disabledContainerColor = if (isTrendy || isFresh) Color.Transparent else colors.primary.copy(alpha = 0.5f),
+                    disabledContentColor = if (isTrendy) colors.trendyPillContent.copy(alpha = 0.7f) else Color.White
                 ),
-                shape = RoundedCornerShape(if (isFresh) 16.dp else 14.dp)
+                shape = RoundedCornerShape(if (isTrendy) 999.dp else if (isFresh) 16.dp else 14.dp)
             ) {
                 if (isSaving) {
                     Text("Saving...", fontWeight = FontWeight.Bold, fontSize = 14.sp)

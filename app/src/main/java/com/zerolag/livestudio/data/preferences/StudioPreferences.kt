@@ -528,7 +528,7 @@ class StudioPreferences(private val context: Context) {
 
     fun getUiStyleSync(): KuStyle {
         val raw = context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
-            .getString("ui_style", KuStyle.DEFAULT.id)
+            .getString("ui_style", KuStyle.DEFAULT_APP_STYLE.id)
         return KuStyle.fromString(raw)
     }
 

@@ -92,6 +92,27 @@ val KuFreshPink = Color(0xFFF2127F)
 val KuFreshYellow = Color(0xFFFFC93C)
 val KuFreshGreen = Color(0xFF22C55E)
 
+// TRENDY Pastel Flat Style Tokens (Light)
+val KuTrendyLightBg = Color(0xFFF6F5F1)
+val KuTrendyLightSurface = Color(0xFFFFFFFF)
+val KuTrendyLightText = Color(0xFF14211C)
+val KuTrendyLightTextSecondary = Color(0xFF4A5651)
+val KuTrendyLightDivider = Color(0xFFECEAE3)
+
+val KuTrendyGreen = Color(0xFFD9EFC8)
+val KuTrendyBlue = Color(0xFFD6E6FA)
+val KuTrendyPeach = Color(0xFFFBE0C3)
+val KuTrendyPink = Color(0xFFFADCE6)
+val KuTrendyLilac = Color(0xFFE4DCF8)
+val KuTrendyMint = Color(0xFFD3F0E4)
+val KuTrendyYellow = Color(0xFFFBEFC0)
+
+val KuTrendyAccentGreen = Color(0xFF3E9B4A)
+val KuTrendyAccentBlue = Color(0xFF2F5FB8)
+val KuTrendyAccentOrange = Color(0xFFB85A24)
+val KuTrendyAccentPink = Color(0xFFD93A63)
+val KuTrendyAccentPurple = Color(0xFF5B3FD0)
+
 enum class KuThemeMode(val id: String, val label: String) {
     SYSTEM("SYSTEM", "System"),
     LIGHT("LIGHT", "Light"),
@@ -132,7 +153,21 @@ data class KuColors(
     val freshBlue: Color = KuFreshBlue,
     val freshPink: Color = KuFreshPink,
     val freshYellow: Color = KuFreshYellow,
-    val freshGreen: Color = KuFreshGreen
+    val freshGreen: Color = KuFreshGreen,
+    val trendyGreen: Color = KuTrendyGreen,
+    val trendyBlue: Color = KuTrendyBlue,
+    val trendyPeach: Color = KuTrendyPeach,
+    val trendyPink: Color = KuTrendyPink,
+    val trendyLilac: Color = KuTrendyLilac,
+    val trendyMint: Color = KuTrendyMint,
+    val trendyYellow: Color = KuTrendyYellow,
+    val trendyAccentGreen: Color = KuTrendyAccentGreen,
+    val trendyAccentBlue: Color = KuTrendyAccentBlue,
+    val trendyAccentOrange: Color = KuTrendyAccentOrange,
+    val trendyAccentPink: Color = KuTrendyAccentPink,
+    val trendyAccentPurple: Color = KuTrendyAccentPurple,
+    val trendyPillBg: Color = KuTrendyLightText,
+    val trendyPillContent: Color = Color.White
 )
 
 val LightKuColors = KuColors(
@@ -248,3 +283,97 @@ val FreshAmoledKuColors = FreshDarkKuColors.copy(
     screenLookContainer = Color(0xFF15131F),
     freshHeaderPurple = KuFreshDarkHeaderPurple
 )
+
+val TrendyLightKuColors = KuColors(
+    isDark = false,
+    isAmoled = false,
+    primary = KuTrendyLightText,
+    secondary = KuTrendyAccentGreen,
+    accentSoft = KuTrendyGreen,
+    onAccentSoft = KuTrendyLightText,
+    background = KuTrendyLightBg,
+    surface = KuTrendyLightSurface,
+    surfaceElevated = Color(0xFFEFEDE7),
+    border = KuTrendyLightDivider,
+    textPrimary = KuTrendyLightText,
+    textMuted = KuTrendyLightTextSecondary,
+    success = KuTrendyAccentGreen,
+    liveRed = KuTrendyAccentPink,
+    warningOrange = KuTrendyAccentOrange,
+    shimmerBase = Color(0xFFEBE8E0),
+    shimmerHighlight = Color(0xFFF6F5F1),
+    onPrimary = Color.White,
+    screenLookContainer = KuTrendyGreen,
+    screenLookBorder = KuTrendyAccentGreen,
+    trendyGreen = KuTrendyGreen,
+    trendyBlue = KuTrendyBlue,
+    trendyPeach = KuTrendyPeach,
+    trendyPink = KuTrendyPink,
+    trendyLilac = KuTrendyLilac,
+    trendyMint = KuTrendyMint,
+    trendyYellow = KuTrendyYellow,
+    trendyAccentGreen = KuTrendyAccentGreen,
+    trendyAccentBlue = KuTrendyAccentBlue,
+    trendyAccentOrange = KuTrendyAccentOrange,
+    trendyAccentPink = KuTrendyAccentPink,
+    trendyAccentPurple = KuTrendyAccentPurple,
+    trendyPillBg = KuTrendyLightText,
+    trendyPillContent = Color.White
+)
+
+val TrendyDarkKuColors = KuColors(
+    isDark = true,
+    isAmoled = false,
+    primary = Color(0xFFF2F6F4),
+    secondary = Color(0xFF78D684),
+    accentSoft = Color(0xFF213525),
+    onAccentSoft = Color(0xFFD9EFC8),
+    background = Color(0xFF0F1613),
+    surface = Color(0xFF18221E),
+    surfaceElevated = Color(0xFF222F29),
+    border = Color(0xFF2B3A33),
+    textPrimary = Color(0xFFF2F6F4),
+    textMuted = Color(0xFFA8B5B0),
+    success = Color(0xFF78D684),
+    liveRed = Color(0xFFFF7CA1),
+    warningOrange = Color(0xFFF2A16B),
+    shimmerBase = Color(0xFF1E2A25),
+    shimmerHighlight = Color(0xFF2B3A33),
+    onPrimary = KuTrendyLightText,
+    screenLookContainer = Color(0xFF1F3522),
+    screenLookBorder = Color(0xFF78D684),
+    trendyGreen = Color(0xFF1F3522),
+    trendyBlue = Color(0xFF1B2B40),
+    trendyPeach = Color(0xFF38271A),
+    trendyPink = Color(0xFF3A1F2B),
+    trendyLilac = Color(0xFF27213E),
+    trendyMint = Color(0xFF1A332A),
+    trendyYellow = Color(0xFF362F1A),
+    trendyAccentGreen = Color(0xFF78D684),
+    trendyAccentBlue = Color(0xFF7BA8F5),
+    trendyAccentOrange = Color(0xFFF2A16B),
+    trendyAccentPink = Color(0xFFFF7CA1),
+    trendyAccentPurple = Color(0xFFB5A0FF),
+    trendyPillBg = Color(0xFFF2F6F4),
+    trendyPillContent = KuTrendyLightText
+)
+
+val TrendyAmoledKuColors = TrendyDarkKuColors.copy(
+    isAmoled = true,
+    background = Color(0xFF000000),
+    surface = Color(0xFF0B120F),
+    surfaceElevated = Color(0xFF121C18),
+    border = Color(0xFF1E2C26),
+    accentSoft = Color(0xFF132216),
+    shimmerBase = Color(0xFF0F1814),
+    shimmerHighlight = Color(0xFF1E2C26),
+    screenLookContainer = Color(0xFF102014),
+    trendyGreen = Color(0xFF102014),
+    trendyBlue = Color(0xFF0E1A2A),
+    trendyPeach = Color(0xFF21150D),
+    trendyPink = Color(0xFF24101A),
+    trendyLilac = Color(0xFF161227),
+    trendyMint = Color(0xFF0D1F18),
+    trendyYellow = Color(0xFF201B0D)
+)
+

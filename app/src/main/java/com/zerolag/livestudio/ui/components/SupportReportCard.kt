@@ -85,16 +85,24 @@ fun SupportReportCard(
     }
 
     val isFresh = KuTheme.isFresh
-    val cardCorner = if (isFresh) 20.dp else 16.dp
+    val isTrendy = KuTheme.isTrendy
+    val cardCorner = when {
+        isTrendy -> 24.dp
+        isFresh -> 20.dp
+        else -> 16.dp
+    }
     Card(
         modifier = modifier
             .fillMaxWidth()
             .then(
-                if (isFresh) Modifier.freshCard(cornerRadius = cardCorner)
-                else Modifier.kuColorfulBorder(if (hasCrashOrIssue) KuAccent.CORAL_ORANGE else KuAccent.PURPLE_MAGENTA, cornerRadius = cardCorner)
+                when {
+                    isTrendy -> Modifier.trendyCard(cornerRadius = cardCorner)
+                    isFresh -> Modifier.freshCard(cornerRadius = cardCorner)
+                    else -> Modifier.kuColorfulBorder(if (hasCrashOrIssue) KuAccent.CORAL_ORANGE else KuAccent.PURPLE_MAGENTA, cornerRadius = cardCorner)
+                }
             )
             .testTag("support_report_card"),
-        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        colors = CardDefaults.cardColors(containerColor = if (isTrendy) Color.Transparent else colors.surface),
         shape = RoundedCornerShape(cardCorner)
     ) {
         Column(
@@ -193,9 +201,10 @@ fun SupportReportCard(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.primary,
-                        contentColor = Color.White
+                        containerColor = if (isTrendy) colors.trendyPillBg else colors.primary,
+                        contentColor = if (isTrendy) colors.trendyPillContent else Color.White
                     ),
+                    shape = if (isTrendy) RoundedCornerShape(999.dp) else ButtonDefaults.shape,
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 48.dp)
