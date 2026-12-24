@@ -664,6 +664,7 @@ fun AppNavigation(
         composable("live") {
             LivePreviewRoute(
                 streamViewModel = streamViewModel,
+                onStartLiveClick = { beginGoLiveFlow(navigateToPreview = false) },
                 onResumeScreenCaptureClick = { onRequestScreenCapture({}, {}) },
                 onNavigate = { route -> navController.navigate(route) }
             )
@@ -672,6 +673,7 @@ fun AppNavigation(
         composable("live_preview") {
             LivePreviewRoute(
                 streamViewModel = streamViewModel,
+                onStartLiveClick = { beginGoLiveFlow(navigateToPreview = false) },
                 onResumeScreenCaptureClick = { onRequestScreenCapture({}, {}) },
                 onNavigate = { route -> navController.navigate(route) }
             )
@@ -829,6 +831,7 @@ fun AppNavigation(
 @Composable
 private fun LivePreviewRoute(
     streamViewModel: StreamViewModel,
+    onStartLiveClick: () -> Unit,
     onResumeScreenCaptureClick: () -> Unit,
     onNavigate: (String) -> Unit
 ) {
@@ -843,6 +846,10 @@ private fun LivePreviewRoute(
     val isScreenCaptureInterrupted by streamViewModel.isScreenCaptureInterrupted.collectAsStateWithLifecycle()
     val isMemoryWarningActive by streamViewModel.isMemoryWarningActive.collectAsStateWithLifecycle()
     val thermalWarning by streamViewModel.thermalWarning.collectAsStateWithLifecycle()
+    val micVolume by streamViewModel.micVolume.collectAsStateWithLifecycle()
+    val isMicMuted by streamViewModel.isMicMuted.collectAsStateWithLifecycle()
+    val internalVolume by streamViewModel.internalVolume.collectAsStateWithLifecycle()
+    val isInternalMuted by streamViewModel.isInternalMuted.collectAsStateWithLifecycle()
 
     LivePreviewScreen(
         streamState = streamState,
@@ -856,6 +863,15 @@ private fun LivePreviewRoute(
         isScreenCaptureInterrupted = isScreenCaptureInterrupted,
         isMemoryWarningActive = isMemoryWarningActive,
         thermalWarning = thermalWarning,
+        micVolume = micVolume,
+        isMicMuted = isMicMuted,
+        internalVolume = internalVolume,
+        isInternalMuted = isInternalMuted,
+        onSetMicVolume = { vol -> streamViewModel.setMicVolume(vol) },
+        onToggleMicMute = { streamViewModel.setMicMuted(!isMicMuted) },
+        onSetInternalVolume = { vol -> streamViewModel.setInternalVolume(vol) },
+        onToggleInternalMute = { streamViewModel.setInternalMuted(!isInternalMuted) },
+        onStartLiveClick = onStartLiveClick,
         onResumeScreenCaptureClick = onResumeScreenCaptureClick,
         onStopLiveClick = { streamViewModel.stopStream() },
         onNavigate = onNavigate

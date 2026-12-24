@@ -5,10 +5,12 @@ import android.media.MediaCodec
 import android.media.MediaRecorder
 import androidx.test.core.app.ApplicationProvider
 import com.zerolag.livestudio.data.models.AudioMixMode
+import com.zerolag.livestudio.data.models.DspStrength
 import com.zerolag.livestudio.data.models.EchoCancellationMode
 import com.zerolag.livestudio.data.models.MicSourcePreference
 import com.zerolag.livestudio.streaming.encoder.AudioEncoder
 import com.zerolag.livestudio.streaming.encoder.AudioRingBuffer
+import com.zerolag.livestudio.streaming.encoder.AudioSoftLimiter
 import com.zerolag.livestudio.streaming.rtmp.RtmpClient
 import com.zerolag.livestudio.util.AudioGlitchLogger
 import org.junit.After
@@ -550,5 +552,92 @@ class AudioPipelineTest {
         assertEquals(0L, encoder.getMicOverrunCount())
         assertEquals(0L, encoder.getInternalOverrunCount())
         assertTrue(codec.queuedBlocks.size >= 20)
+    }
+
+    @Test
+    fun internalPlaybackAudio_bypassesMicNoiseGateAndAgcAndAec_andFinalMixLimitsAtMinus1dBFS() {
+        val sampleRate = 48000
+        val blockFrames = AudioEncoder.AAC_FRAME_SAMPLES
+        val blockNs = (blockFrames * 1_000_000_000L) / sampleRate
+        var nowNs = 3_000_000_000L
+
+        val encoder = AudioEncoder(
+            sampleRateHz = sampleRate,
+            channelCount = 2,
+            bitrateKbps = 128,
+            rtmpClient = RtmpClient { nowNs },
+            elapsedRealtimeNanosProvider = { nowNs },
+            nanoTimeProvider = { nowNs }
+        )
+        encoder.setEchoCancellationMode(EchoCancellationMode.STRONG)
+        encoder.setMicGateEnabled(true)
+        encoder.setMicGateStrength(DspStrength.HIGH)
+        encoder.setMicAgcEnabled(true)
+        encoder.setMicAgcStrength(DspStrength.HIGH)
+        encoder.setMicVolume(1.0f)
+        encoder.setInternalVolume(0.8f)
+        encoder.setAudioMixMode(AudioMixMode.MIX)
+        encoder.setStreamStartTime(nowNs)
+
+        val codec = CapturingCodecBridge()
+
+        // Drive quiet room-noise mic (amp ~15, well below HIGH gate threshold -46 dBFS) while
+        // browser/alert playback audio plays cleanly at 12000 L / -12000 R.
+        val quietMic = ShortArray(blockFrames) { if (it % 2 == 0) 15 else -15 }
+        val alertPlayback = ShortArray(blockFrames * 2) { idx ->
+            if (idx % 2 == 0) 12000 else -12000
+        }
+
+        // Run enough blocks (~320 ms) for the noise gate hysteresis to close firmly
+        repeat(15) {
+            nowNs += blockNs
+            encoder.pushMicFrames(quietMic, blockFrames)
+            encoder.pushInternalFrames(alertPlayback, blockFrames)
+            encoder.processMixBlock1024(
+                codec = codec,
+                publish = true,
+                nowElapsedNs = nowNs,
+                micStreamActiveOverride = true,
+                internalStreamActiveOverride = true
+            )
+        }
+
+        assertFalse("Expected mic noise gate to be CLOSED on quiet mic input", encoder.isNoiseGateOpen())
+        assertTrue(codec.queuedBlocks.isNotEmpty())
+
+        // With gate closed, alert playback must remain strictly at intVol gain (12000 * 0.8 = 9600),
+        // completely untouched by mic noise gate, AGC, or AEC/echo ducking.
+        val gatedMixShorts = decodeInterleavedShorts(codec.queuedBlocks.last().pcmBytes)
+        val expectedAlert = 9600
+        for (f in 0 until blockFrames) {
+            val l = gatedMixShorts[f * 2].toInt()
+            val r = gatedMixShorts[f * 2 + 1].toInt()
+            assertTrue("Expected left alert sample near $expectedAlert when mic gate closed, got $l", abs(l - expectedAlert) <= 30)
+            assertTrue("Expected right alert sample near ${-expectedAlert} when mic gate closed, got $r", abs(r - (-expectedAlert)) <= 30)
+        }
+
+        // Now verify loud alert spikes at full scale are gently limited to -1 dBFS ceiling (~29204), never clipping
+        encoder.setInternalVolume(1.0f)
+        val loudAlert = ShortArray(blockFrames * 2) { idx ->
+            if (idx % 2 == 0) 32767 else -32767
+        }
+        nowNs += blockNs
+        encoder.pushMicFrames(quietMic, blockFrames)
+        encoder.pushInternalFrames(loudAlert, blockFrames)
+        encoder.processMixBlock1024(
+            codec = codec,
+            publish = true,
+            nowElapsedNs = nowNs,
+            micStreamActiveOverride = true,
+            internalStreamActiveOverride = true
+        )
+        val limitedShorts = decodeInterleavedShorts(codec.queuedBlocks.last().pcmBytes)
+        val ceilingInt = AudioSoftLimiter.MASTER_CEILING_MINUS_1DBFS_PCM16.toInt() + 15 // allow tiny mic floor sum
+        for (f in 0 until blockFrames) {
+            val l = limitedShorts[f * 2].toInt()
+            val r = limitedShorts[f * 2 + 1].toInt()
+            assertTrue("Expected loud alert L positive and limited <= -1 dBFS ($ceilingInt), got $l", l in 27000..ceilingInt)
+            assertTrue("Expected loud alert R negative and limited >= -(-1 dBFS) (${-ceilingInt}), got $r", r in -ceilingInt..-27000)
+        }
     }
 }

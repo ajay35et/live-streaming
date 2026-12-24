@@ -19,6 +19,8 @@ import kotlin.math.tanh
 object AudioSoftLimiter {
     const val DEFAULT_KNEE_FRACTION = 0.8f
     private const val MAX_PCM16 = 32767.0f
+    /** -1 dBFS ceiling in PCM16 scale: 32767 * 10^(-1/20) ≈ 29203.62 */
+    const val MASTER_CEILING_MINUS_1DBFS_PCM16 = 29203.62f
 
     /**
      * Tanh-style soft limiter with linear pass-through below [kneeFraction] of full scale
@@ -35,6 +37,28 @@ object AudioSoftLimiter {
         val excess = (absVal - knee) / headroom
         val limitedAbs = knee + headroom * tanh(excess.toDouble()).toFloat()
         return sign(samplePcm16) * limitedAbs.coerceAtMost(MAX_PCM16)
+    }
+
+    /**
+     * Gentle master bus soft-limiter with linear pass-through below [kneeFraction] of full scale
+     * (default 0.8 FS = 26214.4) and smooth tanh asymptotic ceiling at -1 dBFS ([ceilingPcm16]).
+     * Applied only once to the combined stereo mix output so loud alerts never clip or distort.
+     */
+    fun applyMasterSoftLimiterPcm16(
+        samplePcm16: Float,
+        kneeFraction: Float = DEFAULT_KNEE_FRACTION,
+        ceilingPcm16: Float = MASTER_CEILING_MINUS_1DBFS_PCM16
+    ): Float {
+        if (samplePcm16 == 0f) return 0f
+        val knee = (32768.0f * kneeFraction).coerceAtMost(ceilingPcm16 - 1f)
+        val absVal = abs(samplePcm16)
+        if (absVal <= knee) {
+            return samplePcm16
+        }
+        val headroom = (ceilingPcm16 - knee).coerceAtLeast(1f)
+        val excess = (absVal - knee) / headroom
+        val limitedAbs = knee + headroom * tanh(excess.toDouble()).toFloat()
+        return sign(samplePcm16) * limitedAbs.coerceAtMost(ceilingPcm16)
     }
 
     /**
@@ -280,8 +304,10 @@ class MicAgc(
 }
 
 /**
- * Complete mono mic DSP chain:
- * DC-block + 90 Hz HPF -> Noise Gate (with hysteresis) -> AGC -> User Mic Gain -> Tanh Soft Limiter.
+ * Complete mono mic DSP chain (strictly isolated to the microphone PCM channel):
+ * DC-block + 90 Hz HPF -> Noise Gate (with hysteresis) -> AGC -> User Mic Gain.
+ * Internal/browser playback audio never enters this chain; final limiting happens
+ * once on the combined stereo mix via [AudioSoftLimiter.applyMasterSoftLimiterPcm16].
  * Zero heap allocations per sample or block.
  */
 class MicDspChain(sampleRateHz: Int = 48000) {
@@ -302,9 +328,10 @@ class MicDspChain(sampleRateHz: Int = 48000) {
     }
 
     /**
-     * Processes [frameCount] mono PCM16 samples in place into [outMonoFloatPcm16],
-     * scaled by [userMicGain] (0f..2.0f) and soft-limited.
-     * Note: [outMonoFloatPcm16] holds PCM16-scale floats (-32767..+32767).
+     * Processes [frameCount] mono PCM16 microphone samples into [outMonoFloatPcm16],
+     * scaled by [userMicGain] (0f..2.0f) without pre-mix limiting so the master bus
+     * limiter (-1 dBFS ceiling) handles peak control cleanly once after summing.
+     * Note: [outMonoFloatPcm16] holds PCM16-scale floats (unclipped headroom for final mix).
      */
     fun processMonoBlock(
         rawMonoPcm16: ShortArray,
@@ -319,8 +346,7 @@ class MicDspChain(sampleRateHz: Int = 48000) {
             val filtered = hpFilter.processSample(xNorm)
             val gated = noiseGate.processSample(filtered)
             val leveled = agc.processSample(gated, noiseGate.isGateOpen)
-            val gainedPcm16 = leveled * 32768.0f * userMicGain
-            outMonoFloatPcm16[i] = AudioSoftLimiter.applyTanhSoftLimiterPcm16(gainedPcm16)
+            outMonoFloatPcm16[i] = leveled * 32768.0f * userMicGain
         }
     }
 }

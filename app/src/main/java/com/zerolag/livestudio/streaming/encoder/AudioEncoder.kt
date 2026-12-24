@@ -1001,10 +1001,11 @@ class AudioEncoder(
     }
 
     /**
-     * Pulls one fixed [AAC_FRAME_SAMPLES] (1024-frame) block from both rings, applies mono mic DSP
-     * chain + strong echo ducking + up-mix to stereo + internal soft limiter + sum + final soft
-     * limiter, updates meters/diagnostics, handles >100 ms wall-clock drift via silence insert/drop,
-     * and feeds AAC codec with backpressure retries.
+     * Pulls one fixed [AAC_FRAME_SAMPLES] (1024-frame) block from both rings, keeps internal/browser
+     * playback audio (game + StreamElements/Streamlabs WebView alerts) completely bypassed from mic
+     * AEC/NS/HPF/Gate/AGC/EchoDucker, applies mono mic DSP + echo ducking strictly to the mic
+     * channel, scales internal playback solely by [userIntVol], sums both into the final stereo
+     * PCM buffer, and runs a single gentle -1 dBFS master soft-limiter on the combined output.
      *
      * Exposed as `internal` for deterministic JVM/Robolectric testing.
      */
@@ -1064,7 +1065,7 @@ class AudioEncoder(
 
         val effectiveMicGain = if (micEnabled) userMicVol * duckGain else 0f
 
-        // Mono DSP chain before up-mixing (HPF -> Gate -> AGC -> UserGain -> SoftLimiter)
+        // Mono mic DSP chain strictly on mic PCM channel (HPF -> Gate -> AGC -> UserGain)
         if (effectiveMicGain > 0f) {
             micDspChain.processMonoBlock(
                 rawMonoPcm16 = scratchMicMono,
@@ -1076,7 +1077,8 @@ class AudioEncoder(
             scratchMicDspFloat.fill(0f)
         }
 
-        // Up-mix mono mic to stereo, pass internal audio linearly, sum, and apply final tanh limiter once
+        // Separate pre-mix path: internal/browser alert audio is scaled only by userIntVol,
+        // summed with processed mic audio, and limited once at the master bus (-1 dBFS ceiling).
         var micProcessedSq = 0.0
         var intProcessedSq = 0.0
         var mixedSq = 0.0
@@ -1091,9 +1093,9 @@ class AudioEncoder(
                 val intR = scratchIntInterleaved[baseIdx + 1] * userIntVol
                 intProcessedSq += intL.toDouble() * intL.toDouble() + intR.toDouble() * intR.toDouble()
 
-                val mixedL = AudioSoftLimiter.applyTanhSoftLimiterPcm16(intL + micFloat)
+                val mixedL = AudioSoftLimiter.applyMasterSoftLimiterPcm16(intL + micFloat)
                     .toInt().coerceIn(-32768, 32767)
-                val mixedR = AudioSoftLimiter.applyTanhSoftLimiterPcm16(intR + micFloat)
+                val mixedR = AudioSoftLimiter.applyMasterSoftLimiterPcm16(intR + micFloat)
                     .toInt().coerceIn(-32768, 32767)
                 mixedSq += mixedL.toDouble() * mixedL.toDouble() + mixedR.toDouble() * mixedR.toDouble()
 
@@ -1102,7 +1104,7 @@ class AudioEncoder(
             } else {
                 val intMono = scratchIntInterleaved[frame] * userIntVol
                 intProcessedSq += intMono.toDouble() * intMono.toDouble()
-                val mixed = AudioSoftLimiter.applyTanhSoftLimiterPcm16(intMono + micFloat)
+                val mixed = AudioSoftLimiter.applyMasterSoftLimiterPcm16(intMono + micFloat)
                     .toInt().coerceIn(-32768, 32767)
                 mixedSq += mixed.toDouble() * mixed.toDouble()
                 scratchMixedShort[frame] = mixed.toShort()
