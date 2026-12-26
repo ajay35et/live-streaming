@@ -644,18 +644,28 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         engine.resetScreenLookSettings()
     }
 
-    fun updateScreenLayerColorAdjustments(sourceId: Long, adjustments: ScreenColorAdjustments) {
+    fun setScreenLookSettingsForSource(sourceId: Long, settings: ScreenLookSettings) {
         val current = _currentSources.value.find { it.id == sourceId } ?: return
         if (current.sourceType != SourceType.SCREEN) return
-        val updated = current.withScreenColorAdjustments(adjustments)
+        val updated = current.withScreenLookSettings(settings.sanitized())
         applyOptimisticSourcesUpdate(_currentSources.value.map { if (it.id == sourceId) updated else it })
         viewModelScope.launch {
             repository.saveSource(updated)
         }
     }
 
-    fun resetScreenLayerColorAdjustments(sourceId: Long) {
-        updateScreenLayerColorAdjustments(sourceId, ScreenColorAdjustments.DEFAULT)
+    fun resetScreenLookSettingsForSource(sourceId: Long) {
+        val current = _currentSources.value.find { it.id == sourceId } ?: return
+        if (current.sourceType != SourceType.SCREEN) return
+        val currentLook = current.getScreenLookSettings(fallback = ScreenLookSettings.DEFAULT)
+        setScreenLookSettingsForSource(
+            sourceId = sourceId,
+            settings = currentLook.copy(
+                saturationPercent = ScreenLookSettings.DEFAULT_SATURATION_PERCENT,
+                brightness = ScreenLookSettings.DEFAULT_BRIGHTNESS,
+                sharpness = ScreenLookSettings.DEFAULT_SHARPNESS
+            )
+        )
     }
 
     fun moveSourceZOrder(sourceId: Long, moveUp: Boolean) {

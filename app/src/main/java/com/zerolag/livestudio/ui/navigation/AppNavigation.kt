@@ -895,7 +895,6 @@ private fun LiveStudioRoute(
     val canvasDimensions by studioViewModel.canvasDimensions.collectAsStateWithLifecycle()
     val activeCanvasMode by studioViewModel.activeCanvasMode.collectAsStateWithLifecycle()
     val screenScaleMode by studioViewModel.screenScaleMode.collectAsStateWithLifecycle()
-    val screenLookSettings by studioViewModel.screenLookSettings.collectAsStateWithLifecycle()
     val captureWarning by studioViewModel.captureWarning.collectAsStateWithLifecycle()
     val reconnectStatus by streamViewModel.reconnectStatus.collectAsStateWithLifecycle()
     val durationSeconds by streamViewModel.durationSeconds.collectAsStateWithLifecycle()
@@ -923,9 +922,13 @@ private fun LiveStudioRoute(
         activeCanvasMode = activeCanvasMode,
         onSelectCanvasMode = { mode -> studioViewModel.switchCanvasMode(mode) },
         screenScaleMode = screenScaleMode,
-        screenLookSettings = screenLookSettings,
-        onUpdateScreenLook = { look -> studioViewModel.setScreenLookSettings(look) },
-        onResetScreenLook = { studioViewModel.resetScreenLookSettings() },
+        screenLookSettings = com.zerolag.livestudio.data.models.ScreenLookSettings.DEFAULT,
+        onUpdateScreenLookForSource = { sourceId, look ->
+            studioViewModel.setScreenLookSettingsForSource(sourceId, look)
+        },
+        onResetScreenLookForSource = { sourceId ->
+            studioViewModel.resetScreenLookSettingsForSource(sourceId)
+        },
         captureWarning = captureWarning,
         reconnectStatus = reconnectStatus,
         durationSeconds = durationSeconds,
