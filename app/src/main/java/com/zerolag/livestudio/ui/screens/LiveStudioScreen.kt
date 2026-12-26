@@ -78,12 +78,15 @@ import com.zerolag.livestudio.data.models.PngTuberLayerConfig
 import com.zerolag.livestudio.data.models.PngTuberProfile
 import com.zerolag.livestudio.data.models.ReconnectStatus
 import com.zerolag.livestudio.data.models.SceneEntity
+import com.zerolag.livestudio.data.models.ScreenColorAdjustments
 import com.zerolag.livestudio.data.models.ScreenLookSettings
 import com.zerolag.livestudio.data.models.ScreenScaleMode
 import com.zerolag.livestudio.data.models.SourceEntity
 import com.zerolag.livestudio.data.models.SourceType
 import com.zerolag.livestudio.data.models.StreamProfileEntity
 import com.zerolag.livestudio.data.models.StreamState
+import com.zerolag.livestudio.data.models.getScreenColorAdjustments
+import com.zerolag.livestudio.data.models.withScreenColorAdjustments
 import com.zerolag.livestudio.data.repository.PngTuberRepository
 import com.zerolag.livestudio.studio.compositor.StudioCanvasCompositor
 import com.zerolag.livestudio.streaming.engine.RtmpStreamEngine
@@ -3381,12 +3384,152 @@ fun LayerControlPanel(
             }
 
             if (source.sourceType == SourceType.SCREEN) {
+                val layerColorAdj = remember(source.configJson) {
+                    source.getScreenColorAdjustments()
+                }
+                ScreenLayerColorCard(
+                    adjustments = layerColorAdj,
+                    onUpdateAdjustments = { next ->
+                        onUpdateConfig(source.withScreenColorAdjustments(next).configJson)
+                    },
+                    onReset = {
+                        onUpdateConfig(source.withScreenColorAdjustments(ScreenColorAdjustments.DEFAULT).configJson)
+                    }
+                )
                 ScreenLookCard(
                     settings = screenLookSettings,
                     onUpdateSettings = onUpdateScreenLook,
                     onReset = onResetScreenLook
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ScreenLayerColorCard(
+    adjustments: ScreenColorAdjustments,
+    onUpdateAdjustments: (ScreenColorAdjustments) -> Unit,
+    onReset: () -> Unit
+) {
+    val colors = KuTheme.colors
+    val brightnessPct = (adjustments.brightness * 100f).roundToInt().coerceIn(-50, 50)
+    val saturationPct = (adjustments.saturation * 100f).roundToInt().coerceIn(0, 200)
+    val contrastPct = (adjustments.contrast * 100f).roundToInt().coerceIn(50, 150)
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (KuTheme.isColorful) {
+                    Modifier.kuColorfulBorder(KuAccent.CYAN_BLUE, cornerRadius = 12.dp)
+                } else {
+                    Modifier.border(1.dp, colors.border, RoundedCornerShape(12.dp))
+                }
+            )
+            .testTag("screen_color_card"),
+        colors = CardDefaults.cardColors(containerColor = colors.screenLookContainer),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Color & Brightness",
+                            color = colors.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Per-scene screen layer • GPU zero lag",
+                        color = colors.textMuted,
+                        fontSize = 10.sp
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onReset,
+                    enabled = !adjustments.isNeutral(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 64.dp, minHeight = 48.dp)
+                        .testTag("screen_color_reset_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "Reset Color & Brightness",
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Reset",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            val brightnessLabel = if (brightnessPct > 0) "+$brightnessPct%" else "$brightnessPct%"
+            ScreenLookSliderRow(
+                label = "Brightness",
+                valueText = brightnessLabel,
+                value = brightnessPct.toFloat(),
+                valueRange = -50f..50f,
+                onValueChange = { raw ->
+                    val pct = raw.roundToInt().coerceIn(-50, 50)
+                    onUpdateAdjustments(adjustments.copy(brightness = pct / 100f))
+                },
+                sliderTestTag = "screen_color_brightness_slider",
+                labelTestTag = "screen_color_brightness_label"
+            )
+
+            ScreenLookSliderRow(
+                label = "Saturation",
+                valueText = "$saturationPct%",
+                value = saturationPct.toFloat(),
+                valueRange = 0f..200f,
+                onValueChange = { raw ->
+                    val pct = raw.roundToInt().coerceIn(0, 200)
+                    onUpdateAdjustments(adjustments.copy(saturation = pct / 100f))
+                },
+                sliderTestTag = "screen_color_saturation_slider",
+                labelTestTag = "screen_color_saturation_label"
+            )
+
+            ScreenLookSliderRow(
+                label = "Contrast",
+                valueText = "$contrastPct%",
+                value = contrastPct.toFloat(),
+                valueRange = 50f..150f,
+                onValueChange = { raw ->
+                    val pct = raw.roundToInt().coerceIn(50, 150)
+                    onUpdateAdjustments(adjustments.copy(contrast = pct / 100f))
+                },
+                sliderTestTag = "screen_color_contrast_slider",
+                labelTestTag = "screen_color_contrast_label"
+            )
         }
     }
 }

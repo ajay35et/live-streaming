@@ -168,6 +168,97 @@ data class ScreenLookSettings(
     }
 }
 
+@Immutable
+data class ScreenColorAdjustments(
+    val brightness: Float = DEFAULT_BRIGHTNESS,
+    val contrast: Float = DEFAULT_CONTRAST,
+    val saturation: Float = DEFAULT_SATURATION
+) {
+    fun sanitized(): ScreenColorAdjustments = copy(
+        brightness = if (brightness.isNaN() || brightness.isInfinite()) DEFAULT_BRIGHTNESS
+        else brightness.coerceIn(MIN_BRIGHTNESS, MAX_BRIGHTNESS),
+        contrast = if (contrast.isNaN() || contrast.isInfinite()) DEFAULT_CONTRAST
+        else contrast.coerceIn(MIN_CONTRAST, MAX_CONTRAST),
+        saturation = if (saturation.isNaN() || saturation.isInfinite()) DEFAULT_SATURATION
+        else saturation.coerceIn(MIN_SATURATION, MAX_SATURATION)
+    )
+
+    fun isNeutral(): Boolean {
+        val s = sanitized()
+        return kotlin.math.abs(s.brightness - DEFAULT_BRIGHTNESS) < EPSILON &&
+            kotlin.math.abs(s.contrast - DEFAULT_CONTRAST) < EPSILON &&
+            kotlin.math.abs(s.saturation - DEFAULT_SATURATION) < EPSILON
+    }
+
+    fun applyToConfigJson(existingConfigJson: String): String {
+        val safe = sanitized()
+        val json = try {
+            if (existingConfigJson.isBlank()) org.json.JSONObject() else org.json.JSONObject(existingConfigJson)
+        } catch (_: Exception) {
+            org.json.JSONObject()
+        }
+        json.put(KEY_BRIGHTNESS, safe.brightness.toDouble())
+        json.put(KEY_CONTRAST, safe.contrast.toDouble())
+        json.put(KEY_SATURATION, safe.saturation.toDouble())
+        return json.toString()
+    }
+
+    companion object {
+        const val MIN_BRIGHTNESS = -0.5f
+        const val MAX_BRIGHTNESS = 0.5f
+        const val DEFAULT_BRIGHTNESS = 0.0f
+
+        const val MIN_CONTRAST = 0.5f
+        const val MAX_CONTRAST = 1.5f
+        const val DEFAULT_CONTRAST = 1.0f
+
+        const val MIN_SATURATION = 0.0f
+        const val MAX_SATURATION = 2.0f
+        const val DEFAULT_SATURATION = 1.0f
+
+        const val KEY_BRIGHTNESS = "brightness"
+        const val KEY_CONTRAST = "contrast"
+        const val KEY_SATURATION = "saturation"
+
+        private const val EPSILON = 0.0005f
+
+        val DEFAULT = ScreenColorAdjustments()
+
+        fun fromJson(configJson: String?): ScreenColorAdjustments {
+            if (configJson.isNullOrBlank()) return DEFAULT
+            return try {
+                fromJsonObject(org.json.JSONObject(configJson))
+            } catch (_: Exception) {
+                DEFAULT
+            }
+        }
+
+        fun fromJsonObject(json: org.json.JSONObject): ScreenColorAdjustments {
+            val brightness = if (json.has(KEY_BRIGHTNESS)) {
+                json.optDouble(KEY_BRIGHTNESS, DEFAULT_BRIGHTNESS.toDouble()).toFloat()
+            } else DEFAULT_BRIGHTNESS
+            val contrast = if (json.has(KEY_CONTRAST)) {
+                json.optDouble(KEY_CONTRAST, DEFAULT_CONTRAST.toDouble()).toFloat()
+            } else DEFAULT_CONTRAST
+            val saturation = if (json.has(KEY_SATURATION)) {
+                json.optDouble(KEY_SATURATION, DEFAULT_SATURATION.toDouble()).toFloat()
+            } else DEFAULT_SATURATION
+            return ScreenColorAdjustments(
+                brightness = brightness,
+                contrast = contrast,
+                saturation = saturation
+            ).sanitized()
+        }
+    }
+}
+
+fun SourceEntity.getScreenColorAdjustments(): ScreenColorAdjustments =
+    if (sourceType == SourceType.SCREEN) ScreenColorAdjustments.fromJson(configJson)
+    else ScreenColorAdjustments.DEFAULT
+
+fun SourceEntity.withScreenColorAdjustments(adjustments: ScreenColorAdjustments): SourceEntity =
+    copy(configJson = adjustments.applyToConfigJson(configJson))
+
 enum class StreamDestination(val displayName: String, val defaultRtmpServer: String) {
     YOUTUBE("YouTube Live", "rtmp://a.rtmp.youtube.com/live2"),
     TWITCH("Twitch", "rtmp://live.twitch.tv/app"),

@@ -644,6 +644,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         engine.resetScreenLookSettings()
     }
 
+    fun updateScreenLayerColorAdjustments(sourceId: Long, adjustments: ScreenColorAdjustments) {
+        val current = _currentSources.value.find { it.id == sourceId } ?: return
+        if (current.sourceType != SourceType.SCREEN) return
+        val updated = current.withScreenColorAdjustments(adjustments)
+        applyOptimisticSourcesUpdate(_currentSources.value.map { if (it.id == sourceId) updated else it })
+        viewModelScope.launch {
+            repository.saveSource(updated)
+        }
+    }
+
+    fun resetScreenLayerColorAdjustments(sourceId: Long) {
+        updateScreenLayerColorAdjustments(sourceId, ScreenColorAdjustments.DEFAULT)
+    }
+
     fun moveSourceZOrder(sourceId: Long, moveUp: Boolean) {
         val sorted = _currentSources.value.sortedBy { it.zIndex }.toMutableList()
         val index = sorted.indexOfFirst { it.id == sourceId }

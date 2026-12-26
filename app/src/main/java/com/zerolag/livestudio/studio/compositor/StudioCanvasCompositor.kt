@@ -12,6 +12,7 @@ import com.zerolag.livestudio.data.models.CameraShape
 import com.zerolag.livestudio.data.models.PngTuberLayerConfig
 import com.zerolag.livestudio.data.models.PngTuberMovementStyle
 import com.zerolag.livestudio.data.models.PngTuberProfile
+import com.zerolag.livestudio.data.models.ScreenColorAdjustments
 import com.zerolag.livestudio.data.models.ScreenLookSettings
 import com.zerolag.livestudio.data.models.ScreenScaleMode
 import com.zerolag.livestudio.data.models.SourceEntity
@@ -81,7 +82,8 @@ class StudioCanvasCompositor(private val context: Context) {
             val gifUri: String = "",
             val mediaFileName: String = "",
             val bannerTitle: String = "KU LIVE",
-            val bannerSubtitle: String = "Mobile Broadcast Studio"
+            val bannerSubtitle: String = "Mobile Broadcast Studio",
+            val screenColorAdjustments: ScreenColorAdjustments = ScreenColorAdjustments.DEFAULT
         )
 
         fun calculateScreenDrawRect(
@@ -267,7 +269,8 @@ class StudioCanvasCompositor(private val context: Context) {
                 gifUri = json.optString("gifUri").takeIf { it.isNotEmpty() } ?: json.optString("imageUri", ""),
                 mediaFileName = json.optString("mediaFileName", ""),
                 bannerTitle = json.optString("title", "KU LIVE"),
-                bannerSubtitle = json.optString("subtitle", "Mobile Broadcast Studio")
+                bannerSubtitle = json.optString("subtitle", "Mobile Broadcast Studio"),
+                screenColorAdjustments = ScreenColorAdjustments.fromJsonObject(json)
             )
         } catch (_: Exception) {
             ParsedSourceConfig(scaleMode = fallbackScaleMode)
@@ -500,7 +503,12 @@ class StudioCanvasCompositor(private val context: Context) {
     }
     private val layerAlphaPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val screenLookPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val screenLayerColorPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val screenLookColorMatrix = ColorMatrix()
+    private val perLayerColorMatrix = ColorMatrix()
+    private val perLayerScratchMatrix = ColorMatrix()
+    private var cachedLayerFilterKey: String = ""
+    private var cachedLayerColorFilter: ColorMatrixColorFilter? = null
     @Volatile
     private var screenLookSettings: ScreenLookSettings = ScreenLookSettings.DEFAULT
     private var sharpWorkBitmap: Bitmap? = null
@@ -978,6 +986,89 @@ class StudioCanvasCompositor(private val context: Context) {
         val filter = ColorMatrixColorFilter(screenLookColorMatrix)
         screenLookPaint.colorFilter = filter
         blurDrawPaint.colorFilter = filter
+        cachedLayerFilterKey = ""
+        cachedLayerColorFilter = null
+    }
+
+    /**
+     * Builds (and caches) a GPU-executed ColorMatrixColorFilter applying:
+     *   1) Optional global Screen Look matrix (when enabled)
+     *   2) Per-layer Brightness: color.rgb += uBrightness
+     *   3) Per-layer Contrast:   color.rgb = (color.rgb - 0.5) * uContrast + 0.5
+     *   4) Per-layer Saturation: mix(dot(color.rgb, vec3(0.2126, 0.7152, 0.0722)), color.rgb, uSaturation)
+     * Final RGB channels are clamped to [0.0, 1.0] natively by the color filter stage.
+     */
+    private fun getOrBuildScreenLayerColorFilterLocked(
+        layerAdjustments: ScreenColorAdjustments,
+        look: ScreenLookSettings
+    ): ColorMatrixColorFilter {
+        val adj = layerAdjustments.sanitized()
+        val cacheKey = "${look.enabled}|${look.saturationPercent}|${look.brightness}|${adj.brightness}|${adj.contrast}|${adj.saturation}"
+        cachedLayerColorFilter?.let { existing ->
+            if (cachedLayerFilterKey == cacheKey) return existing
+        }
+
+        perLayerColorMatrix.reset()
+
+        if (look.hasColorMatrixEffect()) {
+            if (look.saturationPercent != ScreenLookSettings.DEFAULT_SATURATION_PERCENT) {
+                perLayerColorMatrix.setSaturation(look.saturationPercent / 100f)
+            }
+            if (look.brightness != ScreenLookSettings.DEFAULT_BRIGHTNESS) {
+                val offset = look.brightness * 2.55f
+                val arr = perLayerColorMatrix.array
+                arr[4] += offset
+                arr[9] += offset
+                arr[14] += offset
+            }
+        }
+
+        // Brightness: color.rgb += uBrightness (-0.5..+0.5 mapped to -127.5..+127.5)
+        if (abs(adj.brightness) > 0.0005f) {
+            val bOffset = adj.brightness * 255f
+            val arr = perLayerColorMatrix.array
+            arr[4] += bOffset
+            arr[9] += bOffset
+            arr[14] += bOffset
+        }
+
+        // Contrast: color.rgb = (color.rgb - 0.5) * uContrast + 0.5
+        if (abs(adj.contrast - 1.0f) > 0.0005f) {
+            val c = adj.contrast
+            val t = (0.5f * (1f - c)) * 255f
+            perLayerScratchMatrix.set(
+                floatArrayOf(
+                    c, 0f, 0f, 0f, t,
+                    0f, c, 0f, 0f, t,
+                    0f, 0f, c, 0f, t,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            perLayerColorMatrix.postConcat(perLayerScratchMatrix)
+        }
+
+        // Saturation: Rec.709 luminance (0.2126, 0.7152, 0.0722)
+        if (abs(adj.saturation - 1.0f) > 0.0005f) {
+            val s = adj.saturation
+            val invSat = 1f - s
+            val r = 0.2126f * invSat
+            val g = 0.7152f * invSat
+            val b = 0.0722f * invSat
+            perLayerScratchMatrix.set(
+                floatArrayOf(
+                    r + s, g,     b,     0f, 0f,
+                    r,     g + s, b,     0f, 0f,
+                    r,     g,     b + s, 0f, 0f,
+                    0f,    0f,    0f,    1f, 0f
+                )
+            )
+            perLayerColorMatrix.postConcat(perLayerScratchMatrix)
+        }
+
+        val filter = ColorMatrixColorFilter(perLayerColorMatrix)
+        cachedLayerFilterKey = cacheKey
+        cachedLayerColorFilter = filter
+        return filter
     }
 
     private fun getOrUpdateSharpenedScreenBitmapLocked(srcBmp: Bitmap, sharpness: Int): Bitmap {
@@ -1348,7 +1439,8 @@ class StudioCanvasCompositor(private val context: Context) {
         canvas: Canvas,
         srcBmp: Bitmap,
         targetRect: Rect,
-        layerAlpha: Int
+        layerAlpha: Int,
+        colorFilterOverride: ColorMatrixColorFilter? = null
     ) {
         val rw = targetRect.width().coerceAtLeast(1)
         val rh = targetRect.height().coerceAtLeast(1)
@@ -1382,16 +1474,26 @@ class StudioCanvasCompositor(private val context: Context) {
             outRect = reusableBlurSrcDrawRect
         )
         workBmp.eraseColor(BG_CANVAS_COLOR)
-        workCanvas.drawBitmap(srcBmp, null, reusableBlurSrcDrawRect, blurDrawPaint)
+        val previousBlurFilter = blurDrawPaint.colorFilter
+        if (colorFilterOverride != null) {
+            blurDrawPaint.colorFilter = colorFilterOverride
+        }
+        try {
+            workCanvas.drawBitmap(srcBmp, null, reusableBlurSrcDrawRect, blurDrawPaint)
 
-        workBmp.getPixels(blurPixels, 0, bw, 0, 0, bw, bh)
-        applyFastSeparableBoxBlur(blurPixels, blurTemp, bw, bh, radius = 4, passes = 2)
-        workBmp.setPixels(blurPixels, 0, bw, 0, 0, bw, bh)
+            workBmp.getPixels(blurPixels, 0, bw, 0, 0, bw, bh)
+            applyFastSeparableBoxBlur(blurPixels, blurTemp, bw, bh, radius = 4, passes = 2)
+            workBmp.setPixels(blurPixels, 0, bw, 0, 0, bw, bh)
 
-        blurDrawPaint.alpha = layerAlpha
-        canvas.drawBitmap(workBmp, null, targetRect, blurDrawPaint)
-        blurScrimPaint.alpha = ((118 * layerAlpha) / 255).coerceIn(0, 255)
-        canvas.drawRect(targetRect, blurScrimPaint)
+            blurDrawPaint.alpha = layerAlpha
+            canvas.drawBitmap(workBmp, null, targetRect, blurDrawPaint)
+            blurScrimPaint.alpha = ((118 * layerAlpha) / 255).coerceIn(0, 255)
+            canvas.drawRect(targetRect, blurScrimPaint)
+        } finally {
+            if (colorFilterOverride != null) {
+                blurDrawPaint.colorFilter = previousBlurFilter
+            }
+        }
     }
 
     private fun applyFastSeparableBoxBlur(
@@ -1573,22 +1675,41 @@ class StudioCanvasCompositor(private val context: Context) {
                                         }
 
                                         val look = screenLookSettings
+                                        val layerColorAdj = parsedCfg.screenColorAdjustments
+                                        val hasLayerColorAdj = !layerColorAdj.isNeutral()
                                         val drawBmp = if (look.hasSharpnessEffect()) {
                                             getOrUpdateSharpenedScreenBitmapLocked(bmp, look.sharpness)
                                         } else {
                                             bmp
                                         }
-                                        val screenPaint = if (look.hasColorMatrixEffect()) {
-                                            screenLookPaint.alpha = layerAlpha
-                                            screenLookPaint
+                                        val layerFilterOverride: ColorMatrixColorFilter? = if (hasLayerColorAdj) {
+                                            getOrBuildScreenLayerColorFilterLocked(layerColorAdj, look)
                                         } else {
-                                            layerAlphaPaint
+                                            null
+                                        }
+                                        val screenPaint = when {
+                                            layerFilterOverride != null -> {
+                                                screenLayerColorPaint.colorFilter = layerFilterOverride
+                                                screenLayerColorPaint.alpha = layerAlpha
+                                                screenLayerColorPaint
+                                            }
+                                            look.hasColorMatrixEffect() -> {
+                                                screenLookPaint.alpha = layerAlpha
+                                                screenLookPaint
+                                            }
+                                            else -> layerAlphaPaint
                                         }
 
                                         canvas.save()
                                         canvas.clipRect(rect)
                                         if (scaleMode == ScreenScaleMode.FIT_BLUR) {
-                                            drawBlurredScreenBackground(canvas, bmp, rect, layerAlpha)
+                                            drawBlurredScreenBackground(
+                                                canvas = canvas,
+                                                srcBmp = bmp,
+                                                targetRect = rect,
+                                                layerAlpha = layerAlpha,
+                                                colorFilterOverride = layerFilterOverride
+                                            )
                                         }
                                         canvas.drawBitmap(drawBmp, null, reusableDrawRect, screenPaint)
                                         canvas.restore()

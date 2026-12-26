@@ -87,6 +87,13 @@ class RtmpStreamEngine private constructor(private val context: Context) {
             }
         }
 
+        internal fun resetInstanceForTest() {
+            synchronized(this) {
+                INSTANCE?.rtmpClient?.stopPublishing()
+                INSTANCE = null
+            }
+        }
+
         fun computeStandardDimensions(
             resolution: String,
             streamOrientation: String,
@@ -149,7 +156,18 @@ class RtmpStreamEngine private constructor(private val context: Context) {
                 queueSize = pendingQueueSize,
                 abrSetting = getCurrentBitrateSettingKbps(),
                 lastKeyframeSize = getLastKeyframeSizeBytes(),
-                pacerWaitCount = 0
+                pacerWaitCount = getPacerWaitCapCount()
+            )
+        }
+        onPostReconnectStall = { reason, attempt, pacerWaitCount ->
+            StreamDiagnosticLogger.persistReconnectFailureSnapshot(
+                context = context,
+                reason = reason,
+                attempt = attempt,
+                queueSize = pendingQueueSize,
+                abrSetting = getCurrentBitrateSettingKbps(),
+                lastKeyframeSize = getLastKeyframeSizeBytes(),
+                pacerWaitCount = pacerWaitCount
             )
         }
     }

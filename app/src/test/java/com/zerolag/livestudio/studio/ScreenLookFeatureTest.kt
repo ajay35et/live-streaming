@@ -25,11 +25,14 @@ import com.zerolag.livestudio.data.backup.BackupManager
 import com.zerolag.livestudio.data.database.AppDatabase
 import com.zerolag.livestudio.data.models.CanvasMode
 import com.zerolag.livestudio.data.models.SceneEntity
+import com.zerolag.livestudio.data.models.ScreenColorAdjustments
 import com.zerolag.livestudio.data.models.ScreenLookSettings
 import com.zerolag.livestudio.data.models.ScreenScaleMode
 import com.zerolag.livestudio.data.models.SourceEntity
 import com.zerolag.livestudio.data.models.SourceType
 import com.zerolag.livestudio.data.models.StreamState
+import com.zerolag.livestudio.data.models.getScreenColorAdjustments
+import com.zerolag.livestudio.data.models.withScreenColorAdjustments
 import com.zerolag.livestudio.data.preferences.StudioPreferences
 import com.zerolag.livestudio.streaming.engine.RtmpStreamEngine
 import com.zerolag.livestudio.studio.compositor.StudioCanvasCompositor
@@ -66,6 +69,7 @@ class ScreenLookFeatureTest {
 
     @Before
     fun setUp() {
+        RtmpStreamEngine.resetInstanceForTest()
         context = ApplicationProvider.getApplicationContext()
         context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("studio_scale_prefs", Context.MODE_PRIVATE).edit().clear().commit()
@@ -82,6 +86,7 @@ class ScreenLookFeatureTest {
     fun tearDown() {
         sourceDb.close()
         targetDb.close()
+        RtmpStreamEngine.resetInstanceForTest()
     }
 
     @Test
@@ -454,5 +459,220 @@ class ScreenLookFeatureTest {
         }
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("screen_look_card").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun perSceneScreenColorAdjustments_persistIndependentlyInRoom_andResetRestoresDefaults() = runBlocking {
+        val gamingSceneId = sourceDb.sceneDao().insertScene(
+            SceneEntity(name = "Scene 1 Gaming", displayOrder = 0, isDefault = true, canvasMode = CanvasMode.LANDSCAPE.id)
+        )
+        val lobbySceneId = sourceDb.sceneDao().insertScene(
+            SceneEntity(name = "Scene 2 Lobby/Chat", displayOrder = 1, isDefault = false, canvasMode = CanvasMode.LANDSCAPE.id)
+        )
+
+        val gamingAdj = ScreenColorAdjustments(brightness = 0.25f, contrast = 1.3f, saturation = 1.6f)
+        val lobbyAdj = ScreenColorAdjustments(brightness = -0.20f, contrast = 0.85f, saturation = 0.4f)
+
+        val gamingScreen = SourceEntity(
+            sceneId = gamingSceneId,
+            sourceType = SourceType.SCREEN,
+            sourceName = "Gaming Screen",
+            posX = 0f, posY = 0f, width = 1f, height = 1f, zIndex = 0,
+            configJson = "{\"scaleMode\":\"CROP\"}"
+        ).withScreenColorAdjustments(gamingAdj)
+
+        val lobbyScreen = SourceEntity(
+            sceneId = lobbySceneId,
+            sourceType = SourceType.SCREEN,
+            sourceName = "Lobby Screen",
+            posX = 0f, posY = 0f, width = 1f, height = 1f, zIndex = 0,
+            configJson = "{\"scaleMode\":\"FIT\"}"
+        ).withScreenColorAdjustments(lobbyAdj)
+
+        val gamingId = sourceDb.sourceDao().insertSource(gamingScreen)
+        val lobbyId = sourceDb.sourceDao().insertSource(lobbyScreen)
+
+        val loadedGaming = sourceDb.sourceDao().getSourcesForSceneList(gamingSceneId).single { it.id == gamingId }
+        val loadedLobby = sourceDb.sourceDao().getSourcesForSceneList(lobbySceneId).single { it.id == lobbyId }
+
+        // Independent per-scene values persisted alongside scaleMode
+        assertEquals("CROP", JSONObject(loadedGaming.configJson).optString("scaleMode"))
+        assertEquals("FIT", JSONObject(loadedLobby.configJson).optString("scaleMode"))
+        assertEquals(0.25f, loadedGaming.getScreenColorAdjustments().brightness, 0.001f)
+        assertEquals(1.3f, loadedGaming.getScreenColorAdjustments().contrast, 0.001f)
+        assertEquals(1.6f, loadedGaming.getScreenColorAdjustments().saturation, 0.001f)
+
+        assertEquals(-0.20f, loadedLobby.getScreenColorAdjustments().brightness, 0.001f)
+        assertEquals(0.85f, loadedLobby.getScreenColorAdjustments().contrast, 0.001f)
+        assertEquals(0.4f, loadedLobby.getScreenColorAdjustments().saturation, 0.001f)
+
+        // Resetting Gaming scene restores neutral defaults without touching Lobby scene
+        val resetGaming = loadedGaming.withScreenColorAdjustments(ScreenColorAdjustments.DEFAULT)
+        sourceDb.sourceDao().updateSource(resetGaming)
+
+        val reloadedGaming = sourceDb.sourceDao().getSourcesForSceneList(gamingSceneId).single()
+        val reloadedLobby = sourceDb.sourceDao().getSourcesForSceneList(lobbySceneId).single()
+        assertTrue(reloadedGaming.getScreenColorAdjustments().isNeutral())
+        assertEquals("CROP", JSONObject(reloadedGaming.configJson).optString("scaleMode"))
+        assertEquals(-0.20f, reloadedLobby.getScreenColorAdjustments().brightness, 0.001f)
+        assertEquals(0.85f, reloadedLobby.getScreenColorAdjustments().contrast, 0.001f)
+        assertEquals(0.4f, reloadedLobby.getScreenColorAdjustments().saturation, 0.001f)
+
+        // Clamping and NaN handling
+        val clamped = ScreenColorAdjustments(brightness = 2.0f, contrast = Float.NaN, saturation = -1.0f).sanitized()
+        assertEquals(0.5f, clamped.brightness, 0.001f)
+        assertEquals(1.0f, clamped.contrast, 0.001f)
+        assertEquals(0.0f, clamped.saturation, 0.001f)
+    }
+
+    @Test
+    fun compositor_perLayerScreenColorAdjustments_applyBrightnessContrastRec709Saturation_independently() {
+        val compositor = StudioCanvasCompositor(context)
+        compositor.setCanvasSize(160, 90)
+        compositor.setScreenLookSettings(ScreenLookSettings.DEFAULT)
+
+        val screenBmp = Bitmap.createBitmap(160, 90, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.rgb(180, 60, 60))
+        }
+        val camBmp = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.rgb(30, 200, 150))
+        }
+        compositor.updateScreenFrame(screenBmp)
+        compositor.updateCameraFrame(camBmp)
+
+        val camSource = SourceEntity(
+            id = 99L, sceneId = 1L, sourceType = SourceType.CAMERA, sourceName = "Cam",
+            posX = 0.7f, posY = 0.1f, width = 0.25f, height = 0.4f, zIndex = 1,
+            configJson = "{\"shape\":\"RECTANGULAR\"}"
+        )
+        val gamingScreen = SourceEntity(
+            id = 1L, sceneId = 1L, sourceType = SourceType.SCREEN, sourceName = "Gaming",
+            posX = 0f, posY = 0f, width = 1f, height = 1f, zIndex = 0,
+            configJson = "{\"scaleMode\":\"STRETCH\"}"
+        ).withScreenColorAdjustments(
+            ScreenColorAdjustments(brightness = 0.2f, contrast = 1.2f, saturation = 0.0f)
+        )
+        val lobbyScreen = SourceEntity(
+            id = 2L, sceneId = 2L, sourceType = SourceType.SCREEN, sourceName = "Lobby",
+            posX = 0f, posY = 0f, width = 1f, height = 1f, zIndex = 0,
+            configJson = "{\"scaleMode\":\"STRETCH\"}"
+        ).withScreenColorAdjustments(
+            ScreenColorAdjustments(brightness = -0.2f, contrast = 1.0f, saturation = 1.8f)
+        )
+
+        val outGaming = Bitmap.createBitmap(160, 90, Bitmap.Config.ARGB_8888)
+        compositor.drawSceneComposition(Canvas(outGaming), listOf(gamingScreen, camSource))
+        val gamingPx = outGaming.getPixel(40, 45)
+        val gamingCamPx = outGaming.getPixel(130, 27)
+
+        // Gaming has saturation=0.0 (grayscale), brightness=+0.2, contrast=1.2
+        assertTrue(
+            "Expected grayscale on Gaming screen layer, got R=${Color.red(gamingPx)} G=${Color.green(gamingPx)} B=${Color.blue(gamingPx)}",
+            abs(Color.red(gamingPx) - Color.green(gamingPx)) <= 3 &&
+                abs(Color.green(gamingPx) - Color.blue(gamingPx)) <= 3
+        )
+        assertEquals(Color.rgb(30, 200, 150), gamingCamPx)
+
+        val outLobby = Bitmap.createBitmap(160, 90, Bitmap.Config.ARGB_8888)
+        compositor.drawSceneComposition(Canvas(outLobby), listOf(lobbyScreen, camSource))
+        val lobbyPx = outLobby.getPixel(40, 45)
+        val lobbyCamPx = outLobby.getPixel(130, 27)
+
+        // Lobby: brightness=-0.2 (180->129, 60->9), Rec.709 sat=1.8 -> R≈205, G/B clamped to 0
+        assertTrue("Expected Lobby screen layer to remain red-saturated, got R=${Color.red(lobbyPx)} G=${Color.green(lobbyPx)}", Color.red(lobbyPx) > Color.green(lobbyPx) + 80)
+        assertTrue("Expected Rec.709 red boost near 205, got R=${Color.red(lobbyPx)}", abs(Color.red(lobbyPx) - 205) <= 4)
+        assertTrue("Expected green clamped to 0, got G=${Color.green(lobbyPx)}", Color.green(lobbyPx) <= 2)
+        assertEquals(Color.rgb(30, 200, 150), lobbyCamPx)
+
+        // Pure brightness -0.2 (contrast=1.0, saturation=1.0) darkens RGB(180,60,60) -> ~RGB(129,9,9)
+        val darkenedOnly = gamingScreen.withScreenColorAdjustments(
+            ScreenColorAdjustments(brightness = -0.2f, contrast = 1.0f, saturation = 1.0f)
+        )
+        val outDarkOnly = Bitmap.createBitmap(160, 90, Bitmap.Config.ARGB_8888)
+        compositor.drawSceneComposition(Canvas(outDarkOnly), listOf(darkenedOnly, camSource))
+        val darkOnlyPx = outDarkOnly.getPixel(40, 45)
+        assertTrue("Expected darkened red near 129, got ${Color.red(darkOnlyPx)}", abs(Color.red(darkOnlyPx) - 129) <= 3)
+        assertTrue("Expected darkened green near 9, got ${Color.green(darkOnlyPx)}", abs(Color.green(darkOnlyPx) - 9) <= 3)
+        outDarkOnly.recycle()
+
+        // Resetting back to neutral matches original pixel values
+        val neutralScreen = gamingScreen.withScreenColorAdjustments(ScreenColorAdjustments.DEFAULT)
+        val outNeutral = Bitmap.createBitmap(160, 90, Bitmap.Config.ARGB_8888)
+        compositor.drawSceneComposition(Canvas(outNeutral), listOf(neutralScreen, camSource))
+        assertEquals(Color.rgb(180, 60, 60), outNeutral.getPixel(40, 45))
+
+        screenBmp.recycle()
+        camBmp.recycle()
+        outGaming.recycle()
+        outLobby.recycle()
+        outNeutral.recycle()
+    }
+
+    @Test
+    fun liveStudioScreen_colorAndBrightnessCard_visibleOnlyForScreen_andResetsToDefaults() {
+        val scene = SceneEntity(id = 1L, name = "Gaming", isDefault = true, canvasMode = CanvasMode.LANDSCAPE.id)
+        val initialScreen = SourceEntity(
+            id = 10L,
+            sceneId = 1L,
+            sourceType = SourceType.SCREEN,
+            sourceName = "Screen Share",
+            posX = 0f, posY = 0f, width = 1f, height = 1f, zIndex = 0,
+            configJson = "{\"scaleMode\":\"FIT\"}"
+        ).withScreenColorAdjustments(
+            ScreenColorAdjustments(brightness = 0.25f, contrast = 1.2f, saturation = 1.5f)
+        )
+        val textSource = SourceEntity(
+            id = 11L,
+            sceneId = 1L,
+            sourceType = SourceType.TEXT,
+            sourceName = "Title",
+            posX = 0.1f, posY = 0.1f, width = 0.8f, height = 0.12f, zIndex = 1,
+            configJson = "{\"text\":\"LIVE\"}"
+        )
+
+        var currentScreen by mutableStateOf(initialScreen)
+        var selectedSourceId by mutableStateOf<Long?>(initialScreen.id)
+
+        composeRule.setContent {
+            LiveStudioScreen(
+                scenes = listOf(scene),
+                selectedSceneId = scene.id,
+                sources = listOf(currentScreen, textSource),
+                selectedSourceId = selectedSourceId,
+                streamState = StreamState.IDLE,
+                isBrbActive = false,
+                onUpdateSourceConfig = { id, cfg ->
+                    if (id == currentScreen.id) currentScreen = currentScreen.copy(configJson = cfg)
+                },
+                onSelectScene = {},
+                onSelectSource = { selectedSourceId = it },
+                onToggleBrb = {},
+                onNavigate = {}
+            )
+        }
+
+        composeRule.onNodeWithTag("screen_color_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Color & Brightness").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("screen_color_brightness_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("screen_color_saturation_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("screen_color_contrast_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("screen_color_brightness_label").performScrollTo().assertTextEquals("+25%")
+        composeRule.onNodeWithTag("screen_color_saturation_label").performScrollTo().assertTextEquals("150%")
+        composeRule.onNodeWithTag("screen_color_contrast_label").performScrollTo().assertTextEquals("120%")
+
+        // Click Reset -> restores 0%, 100%, 100%
+        composeRule.onNodeWithTag("screen_color_reset_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(currentScreen.getScreenColorAdjustments().isNeutral())
+        composeRule.onNodeWithTag("screen_color_brightness_label").assertTextEquals("0%")
+        composeRule.onNodeWithTag("screen_color_saturation_label").assertTextEquals("100%")
+        composeRule.onNodeWithTag("screen_color_contrast_label").assertTextEquals("100%")
+
+        // Non-Screen layer selected -> Color & Brightness card must NOT appear
+        composeRule.runOnUiThread {
+            selectedSourceId = textSource.id
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("screen_color_card").fetchSemanticsNodes().size)
     }
 }

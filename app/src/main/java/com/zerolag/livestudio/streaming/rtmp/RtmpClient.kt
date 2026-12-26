@@ -66,6 +66,13 @@ class RtmpClient(
         internal const val ABR_RECOVERY_INTERVAL_SECS = 10
         internal const val ABR_STEP_DOWN_COOLDOWN_MS = 1500L
         internal const val MIN_PACER_BURST_BYTES = 256.0 * 1024.0
+        internal const val RECONNECT_PACER_BURST_MULTIPLIER = 2.0
+        internal const val POST_RECONNECT_PACER_BYPASS_MS = 10_000L
+        internal const val CONSECUTIVE_PACER_CAP_RESET_THRESHOLD = 5
+        internal const val PACER_CAP_BYPASS_DURATION_MS = 3_000L
+        internal const val CONSECUTIVE_PACER_CAP_LOG_THRESHOLD = 10
+        internal const val POST_RECONNECT_LOW_BITRATE_THRESHOLD_KBPS = 100
+        internal const val POST_RECONNECT_LOW_BITRATE_TIMEOUT_MS = 8_000L
         internal const val MAX_PACKET_PACER_WAIT_MS = 400L
         internal const val DEEP_RESET_WINDOW_MS = 60_000L
         internal const val DEEP_RESET_THRESHOLD = 3
@@ -155,6 +162,7 @@ class RtmpClient(
     var onReconnectedClockReset: ((newStreamStartTimeNanos: Long, bufferedOffsetMs: Long) -> Unit)? = null
     var onPipelineRestartRequired: (() -> Unit)? = null
     var onReconnectFailed: ((reason: String, attempt: Int) -> Unit)? = null
+    var onPostReconnectStall: ((reason: String, attempt: Int, pacerWaitCount: Int) -> Unit)? = null
     var isPausedProvider: () -> Boolean = { false }
 
     var isNetworkAvailableProvider: () -> Boolean = { true }
@@ -262,6 +270,16 @@ class RtmpClient(
     @Volatile private var preferredNetwork: Network? = null
     @Volatile private var writeInProgressStartNs = 0L
     @Volatile private var pacerWaitStartNs = 0L
+    @Volatile private var pacerBypassUntilElapsedMs = 0L
+    @Volatile private var consecutivePacerWaitCaps = 0
+    @Volatile private var pacerCapStreakForReport = 0
+    @Volatile private var totalPacerWaitCapCount = 0
+    @Volatile private var lastStatsVideoBytesSent = 0L
+    @Volatile private var lastStatsVideoSampleMs = 0L
+    @Volatile private var lastVideoBitrateKbps = 0
+    @Volatile private var postReconnectLowBitrateSinceMs = 0L
+    @Volatile private var postReconnectStallSnapshotSaved = false
+    private val reconnectKeyframeEpoch = java.util.concurrent.atomic.AtomicInteger(0)
     private val reconnectWakeChannel = Channel<Unit>(Channel.CONFLATED)
     @Volatile private var activeReconnectThreadId: Long = -1L
     private var outageStartElapsedMs = 0L
@@ -306,6 +324,10 @@ class RtmpClient(
     internal fun getContinuousVideoDropSinceMsForTest(): Long = continuousVideoDropSinceMs
     fun getLastKeyframeSizeBytes(): Long = lastKeyframeSizeBytes
     fun getAvailablePacerTokensBytes(): Double = senderPacer.getAvailableTokensBytes()
+    fun getPacerWaitCapCount(): Int = totalPacerWaitCapCount
+    internal fun getPacerBypassUntilElapsedMsForTest(): Long = pacerBypassUntilElapsedMs
+    internal fun getConsecutivePacerWaitCapsForTest(): Int = consecutivePacerWaitCaps
+    internal fun getPacerCapStreakForReportForTest(): Int = pacerCapStreakForReport
     fun getCurrentBitrateSettingKbps(): Int = currentBitrateSettingKbps
     fun isReconnectBitrateRecoveryActive(): Boolean = isReconnectBitrateRecoveryActive
     internal fun computeReconnectSafeBitrateKbps(targetKbps: Int = targetBitrateKbps): Int {
@@ -465,6 +487,7 @@ class RtmpClient(
             private set
 
         private var availableTokensBytes: Double = 0.0
+        private var burstCeilingBytes: Double = 0.0
         private var lastRefillTimeNanos: Long = 0L
 
         private val rollingWindow = ArrayDeque<SentSample>()
@@ -479,12 +502,23 @@ class RtmpClient(
             private set
 
         @Synchronized
-        fun reset(startTimeNanos: Long, totalBitrateKbps: Int, initialTokensBytes: Double = -1.0) {
+        fun reset(
+            startTimeNanos: Long,
+            totalBitrateKbps: Int,
+            initialTokensBytes: Double = -1.0,
+            refillNowNanos: Long = -1L
+        ) {
             streamStartTimeNanos = startTimeNanos
             targetTotalBitrateKbps = totalBitrateKbps.coerceAtLeast(128)
             val maxRateBps = (targetTotalBitrateKbps * 1000.0 / 8.0) * CATCHUP_BITRATE_MULTIPLIER
+            val defaultMaxBurstBytes = maxOf(maxRateBps * 0.5, MIN_PACER_BURST_BYTES)
             availableTokensBytes = if (initialTokensBytes >= 0.0) initialTokensBytes else maxOf(maxRateBps * 0.25, 64_000.0)
-            lastRefillTimeNanos = if (startTimeNanos > 0L) startTimeNanos else elapsedRealtimeNanosProvider()
+            burstCeilingBytes = if (initialTokensBytes > defaultMaxBurstBytes) initialTokensBytes else 0.0
+            lastRefillTimeNanos = when {
+                refillNowNanos > 0L -> refillNowNanos
+                startTimeNanos > 0L -> startTimeNanos
+                else -> elapsedRealtimeNanosProvider()
+            }
             rollingWindow.clear()
             maxMediaPtsSentMs = -1L
             lastWarningLogWallMs = -10_000L
@@ -510,6 +544,12 @@ class RtmpClient(
         fun getAvailableTokensBytes(): Double = availableTokensBytes
 
         @Synchronized
+        fun getLastRefillTimeNanosForTest(): Long = lastRefillTimeNanos
+
+        @Synchronized
+        fun currentStreamStartTimeNanos(): Long = streamStartTimeNanos
+
+        @Synchronized
         fun computeAheadSleepMs(packetTimestampMs: Long, isHeader: Boolean): Long {
             if (isHeader || streamStartTimeNanos <= 0L) return 0L
             val wallElapsedMs = ((elapsedRealtimeNanosProvider() - streamStartTimeNanos) / 1_000_000L).coerceAtLeast(0L)
@@ -533,7 +573,7 @@ class RtmpClient(
             val nowNs = elapsedRealtimeNanosProvider()
             refillLocked(nowNs)
             val maxRateBytesPerSec = (targetTotalBitrateKbps * 1000.0 / 8.0) * CATCHUP_BITRATE_MULTIPLIER
-            val maxBurstBytes = maxOf(maxRateBytesPerSec * 0.5, MIN_PACER_BURST_BYTES)
+            val maxBurstBytes = maxOf(maxRateBytesPerSec * 0.5, MIN_PACER_BURST_BYTES, burstCeilingBytes)
             val requiredTokens = minOf(packetBytes.toDouble(), maxBurstBytes)
             if (availableTokensBytes >= requiredTokens) return 0L
             val deficit = requiredTokens - availableTokensBytes
@@ -553,14 +593,19 @@ class RtmpClient(
             refillLocked(nowNs)
             val maxRateBytesPerSec = (targetTotalBitrateKbps * 1000.0 / 8.0) * CATCHUP_BITRATE_MULTIPLIER
             availableTokensBytes = (availableTokensBytes - packetBytes).coerceAtLeast(-maxRateBytesPerSec)
+            val defaultMaxBurstBytes = maxOf(maxRateBytesPerSec * 0.5, MIN_PACER_BURST_BYTES)
+            if (burstCeilingBytes > 0.0 && availableTokensBytes <= defaultMaxBurstBytes) {
+                burstCeilingBytes = 0.0
+            }
         }
 
         private fun refillLocked(nowNs: Long) {
             val maxRateBytesPerSec = (targetTotalBitrateKbps * 1000.0 / 8.0) * CATCHUP_BITRATE_MULTIPLIER
-            val maxBurstBytes = maxOf(maxRateBytesPerSec * 0.5, MIN_PACER_BURST_BYTES)
+            val defaultMaxBurstBytes = maxOf(maxRateBytesPerSec * 0.5, MIN_PACER_BURST_BYTES)
+            val maxBurstBytes = maxOf(defaultMaxBurstBytes, burstCeilingBytes)
             if (lastRefillTimeNanos == 0L) {
                 lastRefillTimeNanos = nowNs
-                availableTokensBytes = maxBurstBytes * 0.5
+                availableTokensBytes = defaultMaxBurstBytes * 0.5
                 return
             }
             val elapsedSec = ((nowNs - lastRefillTimeNanos).coerceAtLeast(0L)) / 1_000_000_000.0
@@ -1065,7 +1110,64 @@ class RtmpClient(
         }
     }
 
+    internal fun hardResetPacerTokens(
+        nowNanos: Long = elapsedRealtimeNanosProvider(),
+        resetStreamStartTime: Boolean = false,
+        bypassDurationMs: Long = 0L
+    ) {
+        val reconnectTotalBitrate = currentBitrateSettingKbps + targetAudioBitrateKbps
+        val maxRateBytesPerSec = (reconnectTotalBitrate * 1000.0 / 8.0) * CATCHUP_BITRATE_MULTIPLIER
+        val maxBurstBytes = maxOf(maxRateBytesPerSec * 0.5, MIN_PACER_BURST_BYTES)
+        val effectiveStartNs = when {
+            resetStreamStartTime -> nowNanos
+            streamStartTimeNanos > 0L -> streamStartTimeNanos
+            else -> senderPacer.currentStreamStartTimeNanos()
+        }
+        if (resetStreamStartTime) {
+            streamStartTimeNanos = nowNanos
+        }
+        senderPacer.reset(
+            startTimeNanos = effectiveStartNs,
+            totalBitrateKbps = reconnectTotalBitrate,
+            initialTokensBytes = maxBurstBytes * RECONNECT_PACER_BURST_MULTIPLIER,
+            refillNowNanos = nowNanos
+        )
+        pacerWaitStartNs = 0L
+        consecutivePacerWaitCaps = 0
+        if (bypassDurationMs > 0L) {
+            val targetBypassMs = (nowNanos / 1_000_000L) + bypassDurationMs
+            if (targetBypassMs > pacerBypassUntilElapsedMs) {
+                pacerBypassUntilElapsedMs = targetBypassMs
+            }
+        }
+    }
+
+    private fun reportPostReconnectStallOnce(reason: String) {
+        if (postReconnectStallSnapshotSaved) return
+        postReconnectStallSnapshotSaved = true
+        val safeReason = StreamDiagnosticLogger.sanitize(reason)
+        StreamDiagnosticLogger.logEvent(
+            "POST_RECONNECT_STALL",
+            "$safeReason attempt=$totalReconnectCount queue=$pendingQueueSize pacerCaps=$pacerCapStreakForReport"
+        )
+        Log.w(TAG, safeReason)
+        onPostReconnectStall?.invoke(safeReason, totalReconnectCount, pacerCapStreakForReport)
+    }
+
     private fun completeReconnectPublishSetup(sendHeadersOnSocket: Boolean) {
+        // Flush any stale pre-stall packets from both queues BEFORE sending/enqueueing fresh headers
+        // so a 90+ packet backlog can never stall the freshly reconnected socket.
+        synchronized(queueLock) {
+            sendQueue.clear()
+            reconnectBuffer.clear()
+            lastEnqueuedVideoPtsMs = -1L
+            lastEnqueuedAudioPtsMs = -1L
+            setWaitingForNextKeyframeLocked(true)
+            hasSentFirstKeyframe = false
+            sessionKeyframeWrittenToSocket = false
+            queueLock.notifyAll()
+        }
+
         if (sendHeadersOnSocket) {
             if (lastMetaWidth > 0 && lastMetaHeight > 0 && lastMetaFps > 0) {
                 sendOnMetaData(lastMetaWidth, lastMetaHeight, lastMetaFps, lastMetaVideoBitrateKbps, lastMetaSampleRateHz)
@@ -1102,29 +1204,28 @@ class RtmpClient(
             }
         }
 
-        // Do NOT flood the new reconnect socket with stale buffered video packets;
-        // fresh AVC/AAC headers were just sent, wait for a clean fresh IDR keyframe.
-        synchronized(queueLock) {
-            reconnectBuffer.clear()
-            lastEnqueuedVideoPtsMs = -1L
-            lastEnqueuedAudioPtsMs = -1L
-            setWaitingForNextKeyframeLocked(true)
-            hasSentFirstKeyframe = false
-            queueLock.notifyAll()
-        }
-
         val nowNanos = elapsedRealtimeNanosProvider()
-        streamStartTimeNanos = nowNanos
-        val reconnectTotalBitrate = currentBitrateSettingKbps + targetAudioBitrateKbps
-        val maxRateBytesPerSec = (reconnectTotalBitrate * 1000.0 / 8.0) * CATCHUP_BITRATE_MULTIPLIER
-        val maxBurstBytes = maxOf(maxRateBytesPerSec * 0.5, MIN_PACER_BURST_BYTES)
-        senderPacer.reset(nowNanos, reconnectTotalBitrate, initialTokensBytes = maxBurstBytes * 1.5)
-        pacerWaitStartNs = 0L
+        hardResetPacerTokens(
+            nowNanos = nowNanos,
+            resetStreamStartTime = true,
+            bypassDurationMs = POST_RECONNECT_PACER_BYPASS_MS
+        )
+        pacerCapStreakForReport = 0
+        postReconnectLowBitrateSinceMs = 0L
+        postReconnectStallSnapshotSaved = false
         onReconnectedClockReset?.invoke(nowNanos, 0L)
+
+        // Force fresh IDR keyframe twice: immediately, and 250ms later if no IDR has been sent yet.
+        val kfEpoch = reconnectKeyframeEpoch.incrementAndGet()
         onRequestKeyframe?.invoke()
         clientScope.launch {
             delay(250L)
-            onRequestKeyframe?.invoke()
+            if (!isManualStop &&
+                !sessionKeyframeWrittenToSocket &&
+                reconnectKeyframeEpoch.get() == kfEpoch
+            ) {
+                onRequestKeyframe?.invoke()
+            }
         }
 
         if (connectAttemptOverrideForTest == null) {
@@ -1493,7 +1594,8 @@ class RtmpClient(
                         var completedLive = false
                         synchronized(reconnectLock) {
                             if (!isManualStop && isActive) {
-                                val reconnectedNowMs = elapsedRealtimeNanosProvider() / 1_000_000L
+                                val reconnectedNowNs = elapsedRealtimeNanosProvider()
+                                val reconnectedNowMs = reconnectedNowNs / 1_000_000L
                                 val downtimeThisOutage = (reconnectedNowMs - outageStartElapsedMs).coerceAtLeast(0L)
                                 accumulatedDowntimeMs += downtimeThisOutage
                                 totalReconnectCount++
@@ -1502,7 +1604,18 @@ class RtmpClient(
                                 currentReconnectAttempt = 0
                                 watchedSocketBytes = actualSocketBytesSent
                                 watchedSocketProgressAtMs = reconnectedNowMs
+                                lastStatsVideoBytesSent = actualSocketVideoBytesSent
+                                lastStatsVideoSampleMs = reconnectedNowMs
+                                lastVideoBitrateKbps = 0
                                 lastReconnectConfirmedAtMs = reconnectedNowMs
+                                postReconnectLowBitrateSinceMs = 0L
+                                postReconnectStallSnapshotSaved = false
+                                pacerCapStreakForReport = 0
+                                hardResetPacerTokens(
+                                    nowNanos = reconnectedNowNs,
+                                    resetStreamStartTime = false,
+                                    bypassDurationMs = POST_RECONNECT_PACER_BYPASS_MS
+                                )
                                 continuousVideoDropSinceMs = 0L
                                 videoRecoverActive = false
                                 videoRecoverKeyframeDelivered = false
@@ -1609,7 +1722,9 @@ class RtmpClient(
                     sendRtmpChunkInternal(packet.csid, packet.messageTypeId, packet.streamId, packet.payload, packet.timestamp)
                     if (packet.isVideo && packet.isKeyframe) {
                         sessionKeyframeWrittenToSocket = true
-                        waitingForNextKeyframeAfterDrop = false
+                        synchronized(queueLock) {
+                            setWaitingForNextKeyframeLocked(false)
+                        }
                         val kfNowMs = elapsedRealtimeNanosProvider() / 1_000_000L
                         lastKeyframeSocketWriteElapsedMs = kfNowMs
                         continuousVideoDropSinceMs = 0L
@@ -1657,8 +1772,13 @@ class RtmpClient(
         isRunning: () -> Boolean = { isSenderRunning },
         sleepFn: (Long) -> Unit = { Thread.sleep(it) }
     ): Boolean {
-        if (packet.isHeader || awaitingReconnectConfirm) return false
         val waitStartNs = elapsedRealtimeNanosProvider()
+        val waitStartMs = waitStartNs / 1_000_000L
+        if (packet.isHeader || awaitingReconnectConfirm || waitStartMs < pacerBypassUntilElapsedMs) {
+            pacerWaitStartNs = 0L
+            consecutivePacerWaitCaps = 0
+            return false
+        }
         pacerWaitStartNs = waitStartNs
         var capped = false
         try {
@@ -1695,22 +1815,48 @@ class RtmpClient(
             }
 
             if (capped) {
+                val capsInRow = ++consecutivePacerWaitCaps
+                val totalStreak = ++pacerCapStreakForReport
+                totalPacerWaitCapCount++
                 Log.w(
                     TAG,
-                    "pacer wait capped (${MAX_PACKET_PACER_WAIT_MS}ms) for packet ts=${packet.timestamp} bytes=${packet.payload.size} video=${packet.isVideo} key=${packet.isKeyframe}"
+                    "pacer wait capped (${MAX_PACKET_PACER_WAIT_MS}ms) x$capsInRow (streak=$totalStreak) for packet ts=${packet.timestamp} bytes=${packet.payload.size} video=${packet.isVideo} key=${packet.isKeyframe}"
                 )
                 StreamDiagnosticLogger.logEvent(
                     "PACER_WAIT_CAPPED",
-                    "pacer wait capped at ${MAX_PACKET_PACER_WAIT_MS}ms ts=${packet.timestamp} bytes=${packet.payload.size}"
+                    "pacer wait capped at ${MAX_PACKET_PACER_WAIT_MS}ms x$capsInRow ts=${packet.timestamp} bytes=${packet.payload.size}"
                 )
-            }
-            if (isRunning()) {
-                senderPacer.consumeTokens(
-                    packetBytes = packetBytes,
-                    isHeader = packet.isHeader,
-                    isVideo = packet.isVideo,
-                    isKeyframe = packet.isKeyframe
-                )
+                if (totalStreak > CONSECUTIVE_PACER_CAP_LOG_THRESHOLD) {
+                    reportPostReconnectStallOnce(
+                        "Pacer wait capped >$CONSECUTIVE_PACER_CAP_LOG_THRESHOLD times consecutively (streak=$totalStreak, queue=$pendingQueueSize)"
+                    )
+                }
+                if (capsInRow > CONSECUTIVE_PACER_CAP_RESET_THRESHOLD) {
+                    val resetNowNs = elapsedRealtimeNanosProvider()
+                    hardResetPacerTokens(
+                        nowNanos = resetNowNs,
+                        resetStreamStartTime = false,
+                        bypassDurationMs = PACER_CAP_BYPASS_DURATION_MS
+                    )
+                    Log.w(
+                        TAG,
+                        "Pacer auto-reset after >$CONSECUTIVE_PACER_CAP_RESET_THRESHOLD consecutive caps -> refilled 2x burst & bypassing pacing for ${PACER_CAP_BYPASS_DURATION_MS}ms"
+                    )
+                    StreamDiagnosticLogger.logEvent(
+                        "PACER_AUTO_BYPASS",
+                        "consecutiveCaps=$capsInRow streak=$totalStreak bypassMs=$PACER_CAP_BYPASS_DURATION_MS"
+                    )
+                }
+            } else {
+                consecutivePacerWaitCaps = 0
+                if (isRunning()) {
+                    senderPacer.consumeTokens(
+                        packetBytes = packetBytes,
+                        isHeader = packet.isHeader,
+                        isVideo = packet.isVideo,
+                        isKeyframe = packet.isKeyframe
+                    )
+                }
             }
         } finally {
             pacerWaitStartNs = 0L
@@ -2722,6 +2868,7 @@ class RtmpClient(
             if (packet.isVideo && waitingForNextKeyframeAfterDrop) {
                 if (packet.isKeyframe) {
                     setWaitingForNextKeyframeLocked(false)
+                    continuousVideoDropSinceMs = 0L
                     Log.i(TAG, "Keyframe received after congestion drop. Resuming video packet transmission.")
                 } else {
                     recordFrameDrop(VideoDropReason.WAITING_KEYFRAME)
@@ -3036,7 +3183,8 @@ class RtmpClient(
 
     internal fun evaluateStatsWatchdogsTick(
         nowMs: Long = elapsedRealtimeNanosProvider() / 1_000_000L,
-        qSize: Int = pendingQueueSize
+        qSize: Int = pendingQueueSize,
+        videoBitrateKbpsOverride: Int? = null
     ): WatchdogAction {
         if (!isPublishing || isReconnectingLoopActive) return WatchdogAction.NONE
 
@@ -3099,7 +3247,29 @@ class RtmpClient(
             }
         }
 
-        // 3) Post-reconnect video drop recovery
+        // 3) Post-reconnect low video bitrate stall detection -> persist snapshot into Section H
+        if (lastReconnectConfirmedAtMs > 0L &&
+            _streamState.value == StreamState.LIVE &&
+            !isPausedProvider() &&
+            !awaitingReconnectConfirm
+        ) {
+            val effectiveVideoKbps = videoBitrateKbpsOverride ?: lastVideoBitrateKbps
+            if (effectiveVideoKbps < POST_RECONNECT_LOW_BITRATE_THRESHOLD_KBPS) {
+                if (postReconnectLowBitrateSinceMs <= 0L) {
+                    postReconnectLowBitrateSinceMs = nowMs
+                } else if ((nowMs - postReconnectLowBitrateSinceMs) >= POST_RECONNECT_LOW_BITRATE_TIMEOUT_MS) {
+                    reportPostReconnectStallOnce(
+                        "Post-reconnect video stall: video bitrate ${effectiveVideoKbps}kbps (<${POST_RECONNECT_LOW_BITRATE_THRESHOLD_KBPS}kbps) for ${(nowMs - postReconnectLowBitrateSinceMs) / 1000L}s (queue=$qSize, pacerCaps=$pacerCapStreakForReport)"
+                    )
+                }
+            } else {
+                postReconnectLowBitrateSinceMs = 0L
+                postReconnectStallSnapshotSaved = false
+                pacerCapStreakForReport = 0
+            }
+        }
+
+        // 4) Post-reconnect video drop recovery
         if (evaluatePostReconnectVideoRecoverTick(nowMs = nowMs)) {
             return WatchdogAction.NONE
         }
@@ -3177,6 +3347,9 @@ class RtmpClient(
         val initMs = elapsedRealtimeNanosProvider() / 1_000_000L
         watchedSocketBytes = actualSocketBytesSent
         watchedSocketProgressAtMs = initMs
+        lastStatsVideoBytesSent = actualSocketVideoBytesSent
+        lastStatsVideoSampleMs = initMs
+        lastVideoBitrateKbps = 0
         statsJob = clientScope.launch {
             while (isActive && isPublishing) {
                 delay(1000)
@@ -3191,6 +3364,15 @@ class RtmpClient(
                         onConnectionLost("Write timeout")
                         break
                     }
+                }
+
+                val nowElapsedMs = elapsedRealtimeNanosProvider() / 1_000_000L
+                val videoDeltaMs = nowElapsedMs - lastStatsVideoSampleMs
+                if (videoDeltaMs > 0L) {
+                    val videoBytesDelta = (actualSocketVideoBytesSent - lastStatsVideoBytesSent).coerceAtLeast(0L)
+                    lastVideoBitrateKbps = ((videoBytesDelta * 8.0) / videoDeltaMs.toDouble()).toInt().coerceAtLeast(0)
+                    lastStatsVideoBytesSent = actualSocketVideoBytesSent
+                    lastStatsVideoSampleMs = nowElapsedMs
                 }
 
                 val now = System.currentTimeMillis()
@@ -3232,7 +3414,11 @@ class RtmpClient(
                     }
                 }
                 evaluateAbrOnStatsTick(qSpanMs, qSize)
-                val wdAction = evaluateStatsWatchdogsTick(qSize = qSize)
+                val wdAction = evaluateStatsWatchdogsTick(
+                    nowMs = nowElapsedMs,
+                    qSize = qSize,
+                    videoBitrateKbpsOverride = lastVideoBitrateKbps
+                )
                 if (wdAction != WatchdogAction.NONE) {
                     break
                 }
@@ -3253,6 +3439,12 @@ class RtmpClient(
         consecutivePipelineFailures = 0
         recentNoSendProgressReconnectMs.clear()
         pacerWaitStartNs = 0L
+        pacerBypassUntilElapsedMs = 0L
+        consecutivePacerWaitCaps = 0
+        pacerCapStreakForReport = 0
+        totalPacerWaitCapCount = 0
+        postReconnectLowBitrateSinceMs = 0L
+        postReconnectStallSnapshotSaved = false
         continuousVideoDropSinceMs = 0L
         videoRecoverActive = false
         videoRecoverJob?.cancel()
