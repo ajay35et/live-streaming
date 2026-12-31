@@ -189,7 +189,7 @@ class StudioPreferences(private val context: Context) {
     }
 
     val micVolume: Flow<Float> = context.studioDataStore.data.map { prefs ->
-        (prefs[KEY_MIC_VOLUME] ?: getMicVolumeSync()).coerceIn(0f, 2f)
+        (prefs[KEY_MIC_VOLUME] ?: getMicVolumeSync()).coerceIn(0f, 3f)
     }
 
     val internalVolume: Flow<Float> = context.studioDataStore.data.map { prefs ->
@@ -576,7 +576,7 @@ class StudioPreferences(private val context: Context) {
     fun getMicVolumeSync(): Float {
         return context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
             .getFloat("mic_volume", 1.0f)
-            .coerceIn(0f, 2f)
+            .coerceIn(0f, 3f)
     }
 
     fun getInternalVolumeSync(): Float {
@@ -641,7 +641,7 @@ class StudioPreferences(private val context: Context) {
 
     fun saveMicVolumeSync(vol: Float) {
         context.getSharedPreferences("floating_prefs", Context.MODE_PRIVATE)
-            .edit().putFloat("mic_volume", vol.coerceIn(0f, 2f)).apply()
+            .edit().putFloat("mic_volume", vol.coerceIn(0f, 3f)).apply()
     }
 
     fun saveInternalVolumeSync(vol: Float) {
@@ -924,7 +924,7 @@ class StudioPreferences(private val context: Context) {
     }
 
     suspend fun setMicVolume(vol: Float) {
-        val clamped = vol.coerceIn(0f, 2f)
+        val clamped = vol.coerceIn(0f, 3f)
         saveMicVolumeSync(clamped)
         context.studioDataStore.edit { prefs ->
             prefs[KEY_MIC_VOLUME] = clamped

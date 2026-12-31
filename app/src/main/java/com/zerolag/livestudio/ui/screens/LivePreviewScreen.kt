@@ -966,7 +966,8 @@ private fun LiveAudioControlsCard(
     val internalSilenceWarning by engine.internalUnexpectedSilenceWarning.collectAsStateWithLifecycle()
     val isInternalAudioSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 
-    val micPercent = if (isMicMuted) 0 else (micVolume.coerceIn(0f, 2f) * 100f).roundToInt()
+    val micPercent = if (isMicMuted) 0 else (micVolume.coerceIn(0f, com.zerolag.livestudio.data.models.MicVolumeConstants.MAX_MIC_VOLUME) * 100f).roundToInt()
+    val isMicHighBoost = !isMicMuted && micPercent > com.zerolag.livestudio.data.models.MicVolumeConstants.MIC_HIGH_BOOST_THRESHOLD_PERCENT
     val internalPercent = if (isInternalMuted || !isInternalAudioSupported) {
         0
     } else {
@@ -1035,8 +1036,8 @@ private fun LiveAudioControlsCard(
                     }
 
                     Text(
-                        text = "$micPercent%",
-                        color = if (isMicMuted) colors.warningOrange else micAccent,
+                        text = if (isMicHighBoost) "$micPercent% (High Boost)" else "$micPercent%",
+                        color = if (isMicMuted || isMicHighBoost) colors.warningOrange else micAccent,
                         style = KuMonoMetricStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
                         modifier = Modifier
                             .padding(end = 4.dp)
@@ -1045,14 +1046,14 @@ private fun LiveAudioControlsCard(
                 }
 
                 KuStyledSlider(
-                    value = if (isMicMuted) 0f else micVolume.coerceIn(0f, 2f),
+                    value = if (isMicMuted) 0f else micVolume.coerceIn(0f, com.zerolag.livestudio.data.models.MicVolumeConstants.MAX_MIC_VOLUME),
                     onValueChange = { newVal ->
                         if (isMicMuted && newVal > 0f) {
                             onToggleMicMute()
                         }
                         onSetMicVolume(newVal)
                     },
-                    valueRange = 0f..2f,
+                    valueRange = 0f..com.zerolag.livestudio.data.models.MicVolumeConstants.MAX_MIC_VOLUME,
                     accentColor = micAccent,
                     defaultThumbColor = micAccent,
                     defaultActiveTrackColor = micAccent,

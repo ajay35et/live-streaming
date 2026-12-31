@@ -1,6 +1,7 @@
 package com.zerolag.livestudio.streaming.encoder
 
 import com.zerolag.livestudio.data.models.DspStrength
+import com.zerolag.livestudio.data.models.MicVolumeConstants
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -69,6 +70,31 @@ object AudioSoftLimiter {
         val scaled = rawSamplePcm16 * micGain
         return applyTanhSoftLimiterPcm16(scaled, DEFAULT_KNEE_FRACTION)
     }
+
+    /** Extra gain slope applied above [MicVolumeConstants.MIC_HIGH_BOOST_THRESHOLD] (250%). */
+    const val MIC_HIGH_BOOST_OVERDRIVE_SLOPE = 3.0f
+
+    /**
+     * Maps user mic volume (0f..3.0f) to effective linear gain:
+     * - 0%..250% (0f..2.5f): strictly linear 1:1.
+     * - 251%..300% (>2.5f): aggressive overdrive multiplier (e.g. 2.75f -> 3.25x, 3.0f -> 4.0x).
+     */
+    fun computeEffectiveMicGain(userMicVol: Float): Float {
+        val clamped = userMicVol.coerceIn(0f, MicVolumeConstants.MAX_MIC_VOLUME)
+        return if (clamped <= MicVolumeConstants.MIC_HIGH_BOOST_THRESHOLD) {
+            clamped
+        } else {
+            MicVolumeConstants.MIC_HIGH_BOOST_THRESHOLD +
+                (clamped - MicVolumeConstants.MIC_HIGH_BOOST_THRESHOLD) * MIC_HIGH_BOOST_OVERDRIVE_SLOPE
+        }
+    }
+
+    /**
+     * Hard-clamps a PCM16-scale float sample to signed 16-bit integer range without soft-limiting.
+     * Used only when user mic boost exceeds 250% so overdrive peaks are not squashed down.
+     */
+    fun hardClampPcm16(samplePcm16: Float): Int =
+        samplePcm16.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
 }
 
 /**
@@ -329,8 +355,10 @@ class MicDspChain(sampleRateHz: Int = 48000) {
 
     /**
      * Processes [frameCount] mono PCM16 microphone samples into [outMonoFloatPcm16],
-     * scaled by [userMicGain] (0f..2.0f) without pre-mix limiting so the master bus
-     * limiter (-1 dBFS ceiling) handles peak control cleanly once after summing.
+     * scaled by [userMicGain] (0f..3.0f, with overdrive scaling above 2.5f) without pre-mix
+     * limiting. Below or at 250%, the master bus limiter (-1 dBFS ceiling) handles peak control
+     * once after summing; above 250%, overdrive peaks bypass soft-limiting and hard-clamp only
+     * to signed 16-bit range (-32768..32767).
      * Note: [outMonoFloatPcm16] holds PCM16-scale floats (unclipped headroom for final mix).
      */
     fun processMonoBlock(

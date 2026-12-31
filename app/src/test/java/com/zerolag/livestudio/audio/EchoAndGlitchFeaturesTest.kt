@@ -140,7 +140,7 @@ class EchoAndGlitchFeaturesTest {
         assertEquals(1.0f, prefs.getMicVolumeSync(), 0.001f)
         assertEquals(1.0f, prefs.micVolume.first(), 0.001f)
 
-        // Update values (clamped 0f..2f) & round-trip export
+        // Update values (clamped 0f..3f) & round-trip export
         prefs.setEchoCancellationMode(EchoCancellationMode.STRONG)
         prefs.setAudioGlitchLogEnabled(false)
         prefs.setMicVolume(1.8f)
@@ -148,7 +148,9 @@ class EchoAndGlitchFeaturesTest {
         assertFalse(prefs.isAudioGlitchLogEnabledSync())
         assertEquals(1.8f, prefs.getMicVolumeSync(), 0.001f)
         prefs.setMicVolume(2.6f)
-        assertEquals(2.0f, prefs.getMicVolumeSync(), 0.001f)
+        assertEquals(2.6f, prefs.getMicVolumeSync(), 0.001f)
+        prefs.setMicVolume(3.6f)
+        assertEquals(3.0f, prefs.getMicVolumeSync(), 0.001f)
         prefs.setMicVolume(1.8f)
 
         // Legacy backup without echoCancellationMode / audioGlitchLogEnabled / micVolume must import cleanly
@@ -583,7 +585,7 @@ class EchoAndGlitchFeaturesTest {
     }
 
     @Test
-    fun remoteControlServer_accepts0To200PercentMicVolumeAndHtmlHasMax200() {
+    fun remoteControlServer_accepts0To300PercentMicVolumeAndHtmlHasMax300() {
         val engine = RtmpStreamEngine.getInstance(context)
         val key = "RemoteAudioKey12"
         val server = RemoteControlServer(
@@ -599,11 +601,11 @@ class EchoAndGlitchFeaturesTest {
                 uri = "/api/mic-volume",
                 method = NanoHTTPD.Method.POST,
                 headers = mapOf("x-key" to key),
-                jsonBody = "{\"value\":165}"
+                jsonBody = "{\"value\":265}"
             )
         )
         assertEquals(200, volResp.status.requestStatus)
-        assertEquals(1.65f, engine.micVolume.value, 0.01f)
+        assertEquals(2.65f, engine.micVolume.value, 0.01f)
 
         val clampedResp = server.serve(
             fakeRemoteSession(
@@ -615,16 +617,16 @@ class EchoAndGlitchFeaturesTest {
             )
         )
         assertEquals(200, clampedResp.status.requestStatus)
-        assertEquals(2.0f, engine.micVolume.value, 0.01f)
+        assertEquals(3.0f, engine.micVolume.value, 0.01f)
 
         val stateJson = JSONObject(
             server.serve(fakeRemoteSession(server, "/api/state", headers = mapOf("x-key" to key)))
                 .data.bufferedReader().use { it.readText() }
         )
-        assertEquals(200, stateJson.getInt("micVolume"))
+        assertEquals(300, stateJson.getInt("micVolume"))
 
         val html = buildRemoteControlHtml()
-        assertTrue(html.contains("max=\"200\""))
+        assertTrue(html.contains("max=\"300\""))
     }
 
     @Test

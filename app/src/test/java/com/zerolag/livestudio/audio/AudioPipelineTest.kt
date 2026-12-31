@@ -640,4 +640,86 @@ class AudioPipelineTest {
             assertTrue("Expected loud alert R negative and limited >= -(-1 dBFS) (${-ceilingInt}), got $r", r in -ceilingInt..-27000)
         }
     }
+
+    @Test
+    fun micVolume300Percent_overdriveExceeds200And250AndBypassesSoftLimiter() {
+        val blockFrames = AudioEncoder.AAC_FRAME_SAMPLES
+        val blockNs = 21_333_333L
+
+        fun runBlockForVolume(volume: Float, amplitude: Int): Pair<Double, Int> {
+            val encoder = AudioEncoder(
+                sampleRateHz = 48000,
+                channelCount = 2,
+                bitrateKbps = 128,
+                rtmpClient = RtmpClient()
+            )
+            encoder.setEchoCancellationMode(EchoCancellationMode.OFF)
+            encoder.setMicGateEnabled(false)
+            encoder.setMicAgcEnabled(false)
+            encoder.setMicVolume(volume)
+            assertEquals(volume.coerceIn(0f, 3.0f), encoder.micVolume.value, 0.001f)
+            encoder.setInternalVolume(0f)
+            encoder.setAudioMixMode(AudioMixMode.MIX)
+            var nowNs = 1_000_000_000L
+            encoder.setStreamStartTime(nowNs)
+
+            val codec = CapturingCodecBridge()
+            // 1 kHz-ish square/alternating tone well above the 90 Hz HPF cutoff
+            val micTone = ShortArray(blockFrames) { idx ->
+                if ((idx / 24) % 2 == 0) amplitude.toShort() else (-amplitude).toShort()
+            }
+            val silenceInt = ShortArray(blockFrames * 2)
+
+            repeat(4) {
+                nowNs += blockNs
+                encoder.pushMicFrames(micTone, blockFrames)
+                encoder.pushInternalFrames(silenceInt, blockFrames)
+                encoder.processMixBlock1024(
+                    codec = codec,
+                    publish = true,
+                    nowElapsedNs = nowNs,
+                    micStreamActiveOverride = true,
+                    internalStreamActiveOverride = true
+                )
+            }
+
+            val outShorts = decodeInterleavedShorts(codec.queuedBlocks.last().pcmBytes)
+            var sqSum = 0.0
+            var peak = 0
+            for (s in outShorts) {
+                val v = s.toInt()
+                sqSum += v.toDouble() * v.toDouble()
+                val absV = abs(v)
+                if (absV > peak) peak = absV
+            }
+            val rms = kotlin.math.sqrt(sqSum / outShorts.size)
+            return rms to peak
+        }
+
+        // Moderate quiet mic signal: 300% (4.0x overdrive) must beat 200% (2.0x) and 250% (2.5x)
+        val (rms200, peak200) = runBlockForVolume(2.0f, 6000)
+        val (rms250, peak250) = runBlockForVolume(2.5f, 6000)
+        val (rms300, peak300) = runBlockForVolume(3.0f, 6000)
+
+        assertTrue("Expected 250% RMS ($rms250) > 200% RMS ($rms200)", rms250 > rms200)
+        assertTrue("Expected 300% RMS ($rms300) > 250% RMS ($rms250)", rms300 > rms250)
+        assertTrue("Expected 300% peak ($peak300) > 250% peak ($peak250)", peak300 > peak250)
+        assertTrue("Expected 300% peak ($peak300) > 200% peak ($peak200)", peak300 > peak200)
+
+        // Loud signal: <=250% stays limited below/at -1 dBFS ceiling (~29204), while 300% bypasses
+        // the soft-limiter and hits hard clamp (32767) without wraparound.
+        val (_, peakLoud250) = runBlockForVolume(2.5f, 16000)
+        val (_, peakLoud300) = runBlockForVolume(3.0f, 16000)
+        val softCeiling = AudioSoftLimiter.MASTER_CEILING_MINUS_1DBFS_PCM16.toInt() + 10
+        assertTrue("Expected 250% peak ($peakLoud250) limited <= $softCeiling", peakLoud250 <= softCeiling)
+        assertTrue("Expected 300% peak ($peakLoud300) to bypass -1 dBFS limiter ($softCeiling)", peakLoud300 > softCeiling)
+        assertTrue("Expected full-scale hard clamp (32767..32768), got $peakLoud300", peakLoud300 in 32767..32768)
+
+        // Verify computeEffectiveMicGain stays linear <= 2.5f and applies overdrive > 2.5f
+        assertEquals(2.0f, AudioSoftLimiter.computeEffectiveMicGain(2.0f), 0.0001f)
+        assertEquals(2.5f, AudioSoftLimiter.computeEffectiveMicGain(2.5f), 0.0001f)
+        assertTrue(AudioSoftLimiter.computeEffectiveMicGain(2.75f) > 2.75f)
+        assertTrue(AudioSoftLimiter.computeEffectiveMicGain(3.0f) > AudioSoftLimiter.computeEffectiveMicGain(2.75f))
+    }
 }
+

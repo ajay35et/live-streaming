@@ -206,7 +206,7 @@ class AudioEncoder(
     private val _audioMixMode = MutableStateFlow(AudioMixMode.MIX)
     val audioMixMode: StateFlow<AudioMixMode> = _audioMixMode.asStateFlow()
 
-    fun setMicVolume(vol: Float) { _micVolume.value = vol.coerceIn(0f, 2f) }
+    fun setMicVolume(vol: Float) { _micVolume.value = vol.coerceIn(0f, com.zerolag.livestudio.data.models.MicVolumeConstants.MAX_MIC_VOLUME) }
     fun setMicMuted(muted: Boolean) { _isMicMuted.value = muted }
     fun setInternalVolume(vol: Float) { _internalVolume.value = vol.coerceIn(0f, 1f) }
     fun setInternalMuted(muted: Boolean) { _isInternalMuted.value = muted }
@@ -1063,7 +1063,12 @@ class AudioEncoder(
             enabled = strongDuckActive
         )
 
-        val effectiveMicGain = if (micEnabled) userMicVol * duckGain else 0f
+        val highBoostOverdrive = micEnabled && userMicVol > com.zerolag.livestudio.data.models.MicVolumeConstants.MIC_HIGH_BOOST_THRESHOLD
+        val effectiveMicGain = if (micEnabled) {
+            AudioSoftLimiter.computeEffectiveMicGain(userMicVol) * duckGain
+        } else {
+            0f
+        }
 
         // Mono mic DSP chain strictly on mic PCM channel (HPF -> Gate -> AGC -> UserGain)
         if (effectiveMicGain > 0f) {
@@ -1078,7 +1083,9 @@ class AudioEncoder(
         }
 
         // Separate pre-mix path: internal/browser alert audio is scaled only by userIntVol,
-        // summed with processed mic audio, and limited once at the master bus (-1 dBFS ceiling).
+        // summed with processed mic audio, and limited once at the master bus (-1 dBFS ceiling)
+        // for 0%..250% mic gain. Above 250%, bypass soft-limiting and hard-clamp at PCM16 bounds
+        // so high-boost overdrive pushes true loudness on stream.
         var micProcessedSq = 0.0
         var intProcessedSq = 0.0
         var mixedSq = 0.0
@@ -1093,10 +1100,20 @@ class AudioEncoder(
                 val intR = scratchIntInterleaved[baseIdx + 1] * userIntVol
                 intProcessedSq += intL.toDouble() * intL.toDouble() + intR.toDouble() * intR.toDouble()
 
-                val mixedL = AudioSoftLimiter.applyMasterSoftLimiterPcm16(intL + micFloat)
-                    .toInt().coerceIn(-32768, 32767)
-                val mixedR = AudioSoftLimiter.applyMasterSoftLimiterPcm16(intR + micFloat)
-                    .toInt().coerceIn(-32768, 32767)
+                val rawMixedL = intL + micFloat
+                val rawMixedR = intR + micFloat
+                val mixedL = if (highBoostOverdrive) {
+                    AudioSoftLimiter.hardClampPcm16(rawMixedL)
+                } else {
+                    AudioSoftLimiter.applyMasterSoftLimiterPcm16(rawMixedL)
+                        .toInt().coerceIn(-32768, 32767)
+                }
+                val mixedR = if (highBoostOverdrive) {
+                    AudioSoftLimiter.hardClampPcm16(rawMixedR)
+                } else {
+                    AudioSoftLimiter.applyMasterSoftLimiterPcm16(rawMixedR)
+                        .toInt().coerceIn(-32768, 32767)
+                }
                 mixedSq += mixedL.toDouble() * mixedL.toDouble() + mixedR.toDouble() * mixedR.toDouble()
 
                 scratchMixedShort[baseIdx] = mixedL.toShort()
@@ -1104,8 +1121,13 @@ class AudioEncoder(
             } else {
                 val intMono = scratchIntInterleaved[frame] * userIntVol
                 intProcessedSq += intMono.toDouble() * intMono.toDouble()
-                val mixed = AudioSoftLimiter.applyMasterSoftLimiterPcm16(intMono + micFloat)
-                    .toInt().coerceIn(-32768, 32767)
+                val rawMixed = intMono + micFloat
+                val mixed = if (highBoostOverdrive) {
+                    AudioSoftLimiter.hardClampPcm16(rawMixed)
+                } else {
+                    AudioSoftLimiter.applyMasterSoftLimiterPcm16(rawMixed)
+                        .toInt().coerceIn(-32768, 32767)
+                }
                 mixedSq += mixed.toDouble() * mixed.toDouble()
                 scratchMixedShort[frame] = mixed.toShort()
             }

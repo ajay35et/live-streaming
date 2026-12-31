@@ -633,7 +633,7 @@ object BackupManager {
                     null
                 },
                 micVolume = if (s.has("micVolume")) {
-                    s.optDouble("micVolume", 1.0).toFloat().coerceIn(0f, 2f)
+                    s.optDouble("micVolume", 1.0).toFloat().coerceIn(0f, 3f)
                 } else {
                     null
                 },

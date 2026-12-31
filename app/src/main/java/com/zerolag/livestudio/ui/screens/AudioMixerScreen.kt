@@ -242,9 +242,12 @@ fun AudioMixerScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Microphone Audio", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                             Spacer(modifier = Modifier.width(8.dp))
+                            val micPercent = if (isMicMuted) 0 else (micVolume.coerceIn(0f, com.zerolag.livestudio.data.models.MicVolumeConstants.MAX_MIC_VOLUME) * 100f).roundToInt()
+                            val isHighBoost = !isMicMuted && micPercent > com.zerolag.livestudio.data.models.MicVolumeConstants.MIC_HIGH_BOOST_THRESHOLD_PERCENT
                             Text(
-                                text = if (isMicMuted) "0%" else "${(micVolume.coerceIn(0f, 2f) * 100f).roundToInt()}%",
+                                text = if (isHighBoost) "$micPercent% (High Boost)" else "$micPercent%",
                                 color = when {
+                                    isHighBoost -> colors.warningOrange
                                     isTrendy -> colors.trendyAccentPink
                                     isFresh -> colors.freshPink
                                     else -> colors.primary
@@ -270,9 +273,9 @@ fun AudioMixerScreen(
                     }
 
                     KuStyledSlider(
-                        value = if (isMicMuted) 0f else micVolume.coerceIn(0f, 2f),
+                        value = if (isMicMuted) 0f else micVolume.coerceIn(0f, com.zerolag.livestudio.data.models.MicVolumeConstants.MAX_MIC_VOLUME),
                         onValueChange = { viewModel.setMicVolume(it) },
-                        valueRange = 0f..2f,
+                        valueRange = 0f..com.zerolag.livestudio.data.models.MicVolumeConstants.MAX_MIC_VOLUME,
                         accentColor = if (isTrendy) colors.trendyAccentPink else colors.freshPink,
                         defaultThumbColor = if (isColorful) KuAccent.PINK_ROSE.start else colors.primary,
                         defaultActiveTrackColor = if (isColorful) KuAccent.PINK_ROSE.start else colors.primary,

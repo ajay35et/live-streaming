@@ -1966,10 +1966,15 @@ fun LiveStudioScreen(
                                             .weight(1f)
                                             .testTag("studio_mic_slider")
                                     )
+                                    val studioMicPct = if (isMicMuted) 0 else (micVolume.coerceIn(0f, com.zerolag.livestudio.data.models.MicVolumeConstants.MAX_MIC_VOLUME) * 100).toInt()
+                                    val studioMicHighBoost = !isMicMuted && studioMicPct > com.zerolag.livestudio.data.models.MicVolumeConstants.MIC_HIGH_BOOST_THRESHOLD_PERCENT
                                     Text(
-                                        text = if (isMicMuted) "0%" else "${(micVolume.coerceIn(0f, 3f) * 100).toInt()}%",
-                                        color = colors.textMuted,
-                                        style = KuMonoMetricStyle.copy(fontSize = 11.sp),
+                                        text = "$studioMicPct%",
+                                        color = if (studioMicHighBoost) colors.warningOrange else colors.textMuted,
+                                        style = KuMonoMetricStyle.copy(
+                                            fontSize = 11.sp,
+                                            fontWeight = if (studioMicHighBoost) FontWeight.Bold else FontWeight.Normal
+                                        ),
                                         modifier = Modifier.width(46.dp)
                                     )
                                 }

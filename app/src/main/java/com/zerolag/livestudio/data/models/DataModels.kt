@@ -389,3 +389,11 @@ data class StreamHistoryEntity(
     val avgFps: Int,
     val timestamp: Long = System.currentTimeMillis()
 )
+
+object MicVolumeConstants {
+    const val MAX_MIC_VOLUME = 3.0f
+    const val MIC_HIGH_BOOST_THRESHOLD = 2.5f
+    const val MAX_MIC_VOLUME_PERCENT = 300
+    const val MIC_HIGH_BOOST_THRESHOLD_PERCENT = 250
+}
+

@@ -724,7 +724,7 @@ internal fun buildRemoteControlHtml(style: String = "DEFAULT"): String = """
         <span>Mic Volume</span>
         <span id="micVolLabel" class="val-chip">100%</span>
       </div>
-      <input id="micVolSlider" type="range" min="0" max="200" value="100">
+      <input id="micVolSlider" type="range" min="0" max="300" value="100">
     </div>
 
     <div class="card">

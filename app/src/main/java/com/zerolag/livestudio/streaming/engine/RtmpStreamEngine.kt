@@ -490,7 +490,7 @@ class RtmpStreamEngine private constructor(private val context: Context) {
             echoMode = effectiveEchoMode,
             aecStatus = ae?.aecStatus?.value ?: diag.aecStatus,
             nsStatus = ae?.nsStatus?.value ?: diag.nsStatus,
-            micVolumePercent = (_micVolume.value * 100f).roundToInt().coerceIn(0, 200),
+            micVolumePercent = (_micVolume.value * 100f).roundToInt().coerceIn(0, 300),
             internalVolumePercent = (_internalVolume.value * 100f).roundToInt().coerceIn(0, 100),
             audioRoute = AudioGlitchLogger.resolveAudioRoute(context),
             dualMicState = buildDualMicStateLabel()
@@ -571,10 +571,10 @@ class RtmpStreamEngine private constructor(private val context: Context) {
     }
 
     fun setMicVolume(vol: Float) {
-        val clamped = vol.coerceIn(0f, 2f)
+        val clamped = vol.coerceIn(0f, 3f)
         _micVolume.value = clamped
         audioEncoder?.setMicVolume(clamped)
-        AudioGlitchLogger.updateContext(micVolumePercent = (clamped * 100f).roundToInt().coerceIn(0, 200))
+        AudioGlitchLogger.updateContext(micVolumePercent = (clamped * 100f).roundToInt().coerceIn(0, 300))
         studioPrefs.saveMicVolumeSync(clamped)
         scope.launch(Dispatchers.IO) {
             studioPrefs.setMicVolume(clamped)
